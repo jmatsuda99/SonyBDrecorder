@@ -160,6 +160,8 @@ def fetch_titles(dest='HDD'):
             d = {'id': it.get('id')}
             for c in it:
                 d[c.tag.replace(NS, '')] = (c.text or '').strip()
+                if c.tag == NS + 'scheduledChannelID':
+                    d['broadcastingType'] = c.get('broadcastingType')
             titles.append(d)
         start += len(items)
     if len(titles) != total:
@@ -607,9 +609,8 @@ def _schedule_elements(s, condition, quality, dest, item_id=''):
             '<portableRecordFile target="preselect" transferPath="none"></portableRecordFile></item></xsrs>')
 
 
-def confirm_schedule(sid, key):
-    """おまかせ予約を通常の予約（1回）として作り直す。先に作成して一覧で確かめ、それから同じ番組の
-    おまかせ予約が残っていれば消す（逆順だと、作成に失敗したとき番組の予約が無くなる）。"""
+def confirm_schedule(sid, key, condition='1', quality=None, dest=None):
+    """おまかせ予約を通常の予約（condition。既定は1回）として作り直す。画質・録画先は指定が無ければ引き継ぐ。"""
     current = fetch_schedules()
     s = _resolve_schedule(current, sid, key)
     if s is None:
@@ -618,18 +619,41 @@ def confirm_schedule(sid, key):
         raise ValueError('おまかせの予約ではない（すでに通常の予約）')
     if s.get('recordingFlag') == '1':
         raise ValueError('録画中の予約は確定しない')
-    if str(s.get('desiredQualityMode')) not in QUALITIES or s.get('recordDestinationID') not in DESTS:
-        raise ValueError('画質か録画先が知らない値なので確定しない')
+    return _make_normal(s, condition, quality or s.get('desiredQualityMode'), dest or s.get('recordDestinationID'), current)
+
+
+def create_from_event(ev, condition, quality, dest):
+    """番組表の1件（epg.events の要素）から、番組追従の通常の予約を作る。
+    desiredMatchingID は ,,0x<service_id>,0x<event_id>（bdzbridge 実測。付けると番組追従）。"""
+    s = {'title': ev['title'], 'scheduledStartDateTime': ev['start'], 'scheduledDuration': ev['duration'],
+         'broadcastingType': ev['bt'], 'scheduledChannelID': f'0x{ev["sid"]:04x}',
+         'desiredMatchingID': f',,0x{ev["sid"]:x},0x{ev["eid"]:x}'}
+    r = _make_normal(s, condition, quality, dest, fetch_schedules())
+    # 形が崩れた desiredMatchingID は、エラーにならずに時刻指定の予約になる（bdzbridge）。番組追従になったかを読み直す
+    got = next((y for y in fetch_schedules() if y['id'] == r['id']), {})
+    m = got.get('desiredMatchingID', '').split(',')
+    if len(m) < 4 or not re.fullmatch(r'0x[0-9a-fA-F]+', m[3]) or int(m[3], 16) != ev['eid']:
+        raise SoapError(f'予約はできたが番組追従になっていない（desiredMatchingID={got.get("desiredMatchingID")!r}、'
+                        f'予約 {r["id"]}）。本体で確かめてください')
+    return r
+
+
+def _make_normal(s, condition, quality, dest, current):
+    """s の番組を通常の予約として作り、一覧で確かめる。それから同じ番組（局＋開始時刻）のおまかせ予約が
+    あれば消す（逆順だと、作成に失敗したとき番組の予約が無くなる）。"""
+    if condition not in CONDITIONS:
+        raise ValueError('毎回録画の値が選択肢に無い')
+    if str(quality) not in QUALITIES or dest not in DESTS:
+        raise ValueError('画質か録画先が知らない値なので作らない')
     before = {x['id'] for x in current}
-    x = call(XSRS, 'X_CreateRecordSchedule', {'Elements': _schedule_elements(
-        s, '1', s['desiredQualityMode'], s['recordDestinationID'])})
+    x = call(XSRS, 'X_CreateRecordSchedule', {'Elements': _schedule_elements(s, condition, quality, dest)})
     m = re.search(r'<RecordScheduleID>([^<]*)<', x)
     after = fetch_schedules()
     same = [y for y in after if schedule_key(y) == schedule_key(s)]
     new = next((y for y in same if m and y['id'] == m.group(1)), None) or \
         next((y for y in same if y['id'] not in before and y.get('reservationCreatorID') != '1100'), None)
     if new is None or new.get('reservationCreatorID') == '1100':
-        raise SoapError('応答はOKだったが、通常の予約が一覧に見つからない（おまかせ予約はそのまま）')
+        raise SoapError('応答はOKだったが、通常の予約が一覧に見つからない')
     removed = None
     old = next((y for y in same if y.get('reservationCreatorID') == '1100'), None)
     if old is not None:
@@ -638,7 +662,11 @@ def confirm_schedule(sid, key):
     final = fetch_schedules()
     if not any(y['id'] == new['id'] for y in final):
         raise SoapError('おまかせ予約を消したあと、通常の予約まで一覧から消えた')
+    got = (new.get('scheduledConditionID'), new.get('desiredQualityMode'), new.get('recordDestinationID'))
+    if got != (condition, str(quality), dest):
+        raise SoapError(f'予約はできたが、送った値と違う（毎回録画・画質・録画先 = {got}、予約 {new["id"]}）')
     return {'id': new['id'], 'title': clean(new.get('title', '')), 'removed_auto': removed,
+            'condition': new.get('scheduledConditionID', ''),
             'auto_remaining': any(schedule_key(y) == schedule_key(s) and y.get('reservationCreatorID') == '1100'
                                   for y in final)}
 
@@ -685,6 +713,119 @@ def cmd_schedule(a):
         kw = ' '.join(p.get('keyword', [])) + (' 除外:' + ' '.join(p['excludeKeyword']) if p.get('excludeKeyword') else '')
         print(f'おまかせ条件: {p.get("name", "")}  [{p["type"]}{" " + p["presetID"] if p.get("presetID") else ""}'
               f'{" " + kw if kw.strip() else ""}] 放送波 {p.get("broadcastTypeScope", "")} 録画先 {p["dest"]}', file=sys.stderr)
+
+
+# --- 内蔵 HDD ⇔ USB HDD の移動 ---
+# 録画済みタイトルを移す命令は無い（docs/findings.md）。移す録画をリストに控え、利用者が本体でダビングしたあと、
+# 両方の一覧を読み直して移ったかを確かめる。ダビングで TitleID が変わるので、移動先では局＋開始時刻で探す
+MOVE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'move')
+OTHER = {'HDD': 'USBHDD', 'USBHDD': 'HDD'}
+MOVE_STATUS = {
+    'waiting': '未移動',
+    'copied': '両方にある（元が残っている）',
+    'moved': '移動済み',
+    'missing': '元が消え、移動先にも見つからない',
+    'ambiguous': '移動先に候補が複数ある',
+}
+
+
+def title_key(t):
+    return f'{t.get("broadcastingType", "")}:{t.get("scheduledChannelID", "")}:{t.get("scheduledStartDateTime", "")}'
+
+
+def _move_path(recorder_id):
+    return os.path.join(MOVE_DIR, re.sub(r'[^0-9A-Za-z_.-]', '_', recorder_id) + '.json')
+
+
+def load_moves(recorder_id):
+    try:
+        with open(_move_path(recorder_id)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return []
+
+
+def save_moves(recorder_id, entries):
+    os.makedirs(MOVE_DIR, exist_ok=True)
+    p = _move_path(recorder_id)
+    with open(p + '.tmp', 'w') as f:
+        json.dump(entries, f, ensure_ascii=False, indent=1)
+    os.replace(p + '.tmp', p)
+
+
+def add_moves(recorder_id, ids):
+    """今の一覧にある TitleID をリストに足す。移したあとで元が消えても照合できるよう、局・開始時刻などを控える。"""
+    current = {t['id'].lower(): t for t in fetch_all()}
+    missing = [i for i in ids if i.lower() not in current]
+    if missing:
+        raise ValueError(f'一覧に無いIDがある（再読み込みしてください）: {", ".join(missing)}')
+    entries = load_moves(recorder_id)
+    have = {e['id'].lower() for e in entries}
+    added = []
+    for i in dict.fromkeys(ids):
+        t = current[i.lower()]
+        if t['id'].lower() in have or t.get('recordingFlag') == '1':
+            continue
+        entries.append({'id': t['id'], 'key': title_key(t), 'src': t.get('recordDestinationID', 'HDD'),
+                        'title': clean(t.get('title', '')), 'start': t.get('scheduledStartDateTime', '')[:16].replace('T', ' '),
+                        'duration': int(t.get('scheduledDuration') or 0), 'size': int(t.get('recordSize') or 0),
+                        'broadcastingType': t.get('broadcastingType', ''), 'channelID': t.get('scheduledChannelID', '')})
+        added.append(t['id'])
+    save_moves(recorder_id, entries)
+    return {'added': added, 'total': len(entries)}
+
+
+def remove_moves(recorder_id, ids):
+    drop = {i.lower() for i in ids}
+    entries = load_moves(recorder_id)
+    keep = [e for e in entries if e['id'].lower() not in drop]
+    save_moves(recorder_id, keep)
+    return {'removed': len(entries) - len(keep), 'total': len(keep)}
+
+
+def move_status(entries, titles):
+    """リストの各録画が、元のディスクと移動先のどちらにあるか。titles は両方のディスクを読めたときの一覧。
+    移動先の照合は局＋開始時刻だけで行う。同じ名前の録画は hint に出すが、判定（と元の削除）には使わない。"""
+    by_id = {t['id'].lower(): t for t in titles}
+    by_key = {}
+    for t in titles:
+        by_key.setdefault((t.get('recordDestinationID', 'HDD'), title_key(t)), []).append(t)
+    out = []
+    for e in entries:
+        dst = OTHER[e['src']]
+        src_t = by_id.get(e['id'].lower())
+        if src_t is not None and src_t.get('recordDestinationID', 'HDD') != e['src']:
+            src_t = None
+        found = by_key.get((dst, e['key']), [])
+        if len(found) > 1:
+            status = 'ambiguous'
+        elif found:
+            status = 'copied' if src_t else 'moved'
+        else:
+            status = 'waiting' if src_t else 'missing'
+        name = unicodedata.normalize('NFKC', e['title'])
+        hint = [t for t in titles if t.get('recordDestinationID', 'HDD') == dst and not found
+                and unicodedata.normalize('NFKC', clean(t.get('title', ''))) == name]
+        out.append({**e, 'dst': dst, 'status': status, 'src_title': src_t, 'found': found, 'hint': hint})
+    return out
+
+
+def fetch_both():
+    """両方のディスクの録画。片方でも読めなければ例外（読めないディスクを「無い」と判定しないため）。"""
+    return fetch_titles('HDD') + fetch_titles('USBHDD')
+
+
+def finish_moves(recorder_id, ids):
+    """移動先に同じ録画（局＋開始時刻が一致する1件）があり、元も残っているものだけ、元を削除する。
+    判定は直前に両方の一覧を読み直して行う。"""
+    want = {i.lower() for i in ids}
+    st = [x for x in move_status(load_moves(recorder_id), fetch_both()) if x['id'].lower() in want]
+    targets = [x['src_title'] for x in st if x['status'] == 'copied']
+    skipped = [{'id': x['id'], 'title': x['title'], 'status': MOVE_STATUS[x['status']]}
+               for x in st if x['status'] != 'copied']
+    r = delete_titles(targets) if targets else {'results': [], 'gone': 0, 'remaining': None}
+    r['skipped'] = skipped
+    return r
 
 
 def main():

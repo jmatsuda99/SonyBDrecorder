@@ -13,6 +13,7 @@ import os
 import secrets
 import socket
 import sys
+import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -20,6 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bdrec  # noqa: E402
 import learn  # noqa: E402
+import newshow  # noqa: E402
 
 PORT = int(os.environ.get('BDREC_UI_PORT', '8765'))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,6 +54,29 @@ def title_json(t, series):
         'recording': t.get('recordingFlag') == '1',
         'played': bool(lp) and lp != 'notplayed',
     }
+
+
+def moves_json(recorder_id):
+    """移動リストと、両方のディスクを読み直した結果の状態。"""
+    titles = bdrec.fetch_both()
+    names = bdrec.channel_names()
+    sm = bdrec.series_map(titles)
+    tj = lambda t: title_json(t, sm[t['id']])
+    out = []
+    for x in bdrec.move_status(bdrec.load_moves(recorder_id), titles):
+        sid = int(x['channelID'] or '0', 16)
+        out.append({k: x[k] for k in ('id', 'src', 'dst', 'status', 'title', 'start', 'duration', 'size')} | {
+            'label': bdrec.MOVE_STATUS[x['status']],
+            'channel': names.get((x['broadcastingType'], sid)) or f'0x{sid:04x}',
+            'current': tj(x['src_title']) if x['src_title'] else None,
+            'found': [tj(t) for t in x['found']], 'hint': [tj(t) for t in x['hint']]})
+    media = {}
+    for d in bdrec.DESTS:
+        try:
+            media[d] = bdrec.media_info(d)
+        except bdrec.SoapError:
+            pass
+    return {'entries': out, 'media': media}
 
 
 class H(BaseHTTPRequestHandler):
@@ -105,7 +130,26 @@ class H(BaseHTTPRequestHandler):
                         pass
                 sm = bdrec.series_map(titles)
                 return self.send(200, {'titles': [title_json(t, sm[t['id']]) for t in titles], 'media': media,
-                                       'host': bdrec.HOST})
+                                       'host': bdrec.HOST,
+                                       'moves': [e['id'] for e in bdrec.load_moves(self.rec['id'])]})
+            except bdrec.SoapError as e:
+                return self.send(502, {'error': str(e)})
+        if path == '/api/moves':
+            try:
+                return self.send(200, moves_json(self.rec['id']))
+            except bdrec.SoapError as e:
+                return self.send(502, {'error': str(e)})
+        if path == '/api/new':
+            lists, errors = {}, {}
+            try:
+                names = bdrec.channel_names()
+                for k, fn in (('anime', newshow.fetch_anime), ('drama', newshow.fetch_drama)):
+                    try:
+                        lists[k] = fn(names)
+                    except (OSError, ValueError) as e:
+                        lists[k], errors[k] = [], str(e)
+                return self.send(200, {'lists': lists, 'errors': errors, 'watch': newshow.status(self.rec['id']),
+                                       'choices': {'qualities': bdrec.QUALITIES, 'dests': bdrec.DEST_LABEL}})
             except bdrec.SoapError as e:
                 return self.send(502, {'error': str(e)})
         if path == '/api/schedules':
@@ -113,8 +157,11 @@ class H(BaseHTTPRequestHandler):
                 names = bdrec.channel_names()
                 S = [bdrec.schedule_json(x, names) for x in bdrec.fetch_schedules()]
                 model = learn.Model(self.rec['id'])
+                dis = learn.dismissed(self.rec['id'])
                 for x in S:
-                    x['predict'] = model.predict(x)
+                    # 利用者が候補から外した予約は、放送時刻まで候補に出さない
+                    x['dismissed'] = learn.features(x)['key'] in dis
+                    x['predict'] = None if x['dismissed'] else model.predict(x)
                 try:
                     pref = bdrec.fetch_pref()
                 except bdrec.SoapError:
@@ -139,9 +186,11 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlsplit(self.path)
-        if u.path not in ('/api/delete', '/api/schedules/delete', '/api/schedules/update', '/api/schedules/confirm',
-                          '/api/pref/create',
-                          '/api/pref/update'):
+        if u.path not in ('/api/delete', '/api/schedules/delete', '/api/schedules/update', '/api/schedules/confirm', '/api/schedules/dismiss',
+                          '/api/pref/create', '/api/pref/update',
+                          '/api/moves/add', '/api/moves/remove', '/api/moves/finish',
+                          '/api/watch/add', '/api/watch/remove', '/api/watch/reserve', '/api/watch/run',
+                          '/api/watch/settings'):
             return self.send(404, {'error': 'not found'})
         if (not self.authorized() or self.headers.get('X-Bdrec') != '1'
                 or 'json' not in (self.headers.get('Content-Type') or '')):
@@ -150,6 +199,38 @@ class H(BaseHTTPRequestHandler):
             return self.send(404, {'error': 'そのレコーダーは recorders.json に無い'})
         try:
             body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)))
+            if u.path.startswith('/api/watch/'):
+                rid, op = self.rec['id'], u.path.rsplit('/', 1)[1]
+                try:
+                    if op == 'add':
+                        e = newshow.add(rid, body['item'], str(body.get('keyword', '')))
+                        r = newshow.step(rid, ids={e['id']})  # 条件はすぐ作る
+                    elif op == 'remove':
+                        r = newshow.remove(rid, str(body['id']))
+                    elif op == 'reserve':
+                        r = newshow.step(rid, ids={str(body['id'])}, reserve=True)
+                    elif op == 'run':
+                        r = newshow.step(rid)
+                    else:
+                        w = newshow.load(rid)
+                        if str(body['quality']) not in bdrec.QUALITIES or body['dest'] not in bdrec.DESTS:
+                            raise ValueError('選択肢に無い値')
+                        w.update(auto=bool(body['auto']), quality=str(body['quality']), dest=body['dest'])
+                        newshow.save(rid, w)
+                        print('watch-settings:', bdrec.HOST, json.dumps(w | {'entries': len(w['entries'])}), file=sys.stderr)
+                        r = {'auto': w['auto'], 'quality': w['quality'], 'dest': w['dest']}
+                except ValueError as e:
+                    return self.send(409, {'error': str(e)})
+                return self.send(200, r)
+            if u.path.startswith('/api/moves/'):
+                ids = [str(i) for i in body['ids']]
+                try:
+                    r = {'add': bdrec.add_moves, 'remove': bdrec.remove_moves,
+                         'finish': bdrec.finish_moves}[u.path.rsplit('/', 1)[1]](self.rec['id'], ids)
+                except ValueError as e:
+                    return self.send(409, {'error': str(e)})
+                print(u.path.rsplit('/', 1)[1] + '-move:', bdrec.HOST, json.dumps(r, ensure_ascii=False), file=sys.stderr)
+                return self.send(200, r)
             if u.path in ('/api/pref/create', '/api/pref/update'):
                 g = body.get('genre')
                 genre = None if g in (None, '') else 'keep' if g == 'keep' else int(g)
@@ -165,6 +246,16 @@ class H(BaseHTTPRequestHandler):
                     return self.send(400, {'error': str(e)})
                 print(u.path.rsplit('/', 1)[1] + '-pref:', bdrec.HOST, json.dumps(r, ensure_ascii=False), file=sys.stderr)
                 return self.send(200, r)
+            if u.path == '/api/schedules/dismiss':
+                # おまかせ予約は id が振り直されるので、id で見つからなければ局＋開始時刻で引き直す
+                names = bdrec.channel_names()
+                cur = [bdrec.schedule_json(x, names) for x in bdrec.fetch_schedules()]
+                by_id, by_key = {x['id']: x for x in cur}, {x['key']: x for x in cur}
+                shown = [by_id.get(str(i['id'])) or by_key.get(str(i.get('key', ''))) for i in body['items']]
+                shown = [x for x in shown if x]
+                n = learn.dismiss(self.rec['id'], shown)
+                print('dismiss-schedule:', bdrec.HOST, json.dumps([x['title'] for x in shown], ensure_ascii=False), file=sys.stderr)
+                return self.send(200, {'dismissed': len(shown), 'total': n})
             if u.path == '/api/schedules/confirm':
                 names = bdrec.channel_names()
                 shown = {x['id']: bdrec.schedule_json(x, names) for x in bdrec.fetch_schedules()}
@@ -177,9 +268,22 @@ class H(BaseHTTPRequestHandler):
                 print('confirm-schedule:', bdrec.HOST, json.dumps(r, ensure_ascii=False), file=sys.stderr)
                 return self.send(200, r)
             if u.path == '/api/schedules/update':
+                args = (str(body['id']), str(body.get('key', '')))
+                vals = {'quality': str(body['quality']), 'condition': str(body['condition']), 'dest': str(body['dest'])}
                 try:
-                    r = bdrec.update_schedule(str(body['id']), str(body.get('key', '')), str(body['quality']),
-                                              str(body['condition']), str(body['dest']))
+                    if body.get('auto'):
+                        # おまかせ予約は書き換えても作り直しで戻るので、選んだ設定で通常の予約にして、おまかせ側を外す
+                        if vals['quality'] not in bdrec.QUALITIES or vals['dest'] not in bdrec.DESTS:
+                            raise ValueError('選択肢に無い値')
+                        names = bdrec.channel_names()
+                        shown = {x['id']: bdrec.schedule_json(x, names) for x in bdrec.fetch_schedules()}
+                        c = bdrec.confirm_schedule(*args, **vals)
+                        if args[0] in shown:
+                            learn.record_confirm(self.rec['id'], shown[args[0]])
+                        r = {'id': c['id'], 'title': c['title'], 'quality': vals['quality'], 'dest': vals['dest'],
+                             'condition': c['condition'], 'confirmed': True, 'auto_remaining': c['auto_remaining']}
+                    else:
+                        r = bdrec.update_schedule(*args, vals['quality'], vals['condition'], vals['dest'])
                 except ValueError as e:
                     return self.send(400, {'error': str(e)})
                 print('update-schedule:', bdrec.HOST, json.dumps(r, ensure_ascii=False), file=sys.stderr)
@@ -209,6 +313,26 @@ class H(BaseHTTPRequestHandler):
             return self.send(400, {'error': 'bad request'})
 
 
+class Server(HTTPServer):
+    """新作の待ちを「自動」にしたレコーダーは、30分ごとに進める。要求の処理と同じスレッドで動くので、
+    bdrec.use() の接続先の切り替えが要求と混ざらない（そのあいだ要求は待たされる）。"""
+    WATCH_SEC = 1800
+    next_watch = time.time() + 60
+
+    def service_actions(self):
+        if time.time() < self.next_watch:
+            return
+        self.next_watch = time.time() + self.WATCH_SEC
+        for rec in bdrec.load_recorders():
+            if not newshow.load(rec['id'])['auto']:
+                continue
+            try:
+                bdrec.use(rec)
+                newshow.step(rec['id'])
+            except Exception as e:  # 1台の失敗でサーバーを止めない
+                print('watch: 失敗', rec['id'], e, file=sys.stderr)
+
+
 def lan_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -226,4 +350,4 @@ if __name__ == '__main__':
     else:
         print(f'http://localhost:{PORT}/', file=sys.stderr)
     print('レコーダー: ' + ', '.join(f'{r["name"]} ({r["id"]})' for r in bdrec.load_recorders()), file=sys.stderr)
-    HTTPServer(('0.0.0.0' if lan else '127.0.0.1', PORT), H).serve_forever()
+    Server(('0.0.0.0' if lan else '127.0.0.1', PORT), H).serve_forever()

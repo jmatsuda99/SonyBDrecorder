@@ -34,11 +34,21 @@ button.danger { background: var(--danger); border-color: var(--danger); color: #
 .tabs button .c { font-size: 11px; margin-left: 4px; color: var(--muted); font-weight: 400; }
 .tabs button:disabled { opacity: .35; }
 main { padding: 0 16px 90px; }
-body[data-view=rec] .sch-only, body[data-view=sch] .rec-only { display: none !important; }
+body:not([data-view=rec]) .rec-only, body:not([data-view=sch]) .sch-only, body:not([data-view=mv]) .mv-only, body:not([data-view=new]) .new-only { display: none !important; }
 #rec { font-size: 14px; font-weight: 600; margin-left: 8px; vertical-align: middle; }
 h1 .views { display: inline-flex; margin-left: 12px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; vertical-align: middle; }
 h1 .views button { border: none; border-radius: 0; font-size: 13px; padding: 3px 12px; font-weight: 400; }
-body[data-view=rec] .views [data-view=rec], body[data-view=sch] .views [data-view=sch] { background: var(--accent); color: #fff; }
+body[data-view=rec] .views [data-view=rec], body[data-view=sch] .views [data-view=sch], body[data-view=mv] .views [data-view=mv], body[data-view=new] .views [data-view=new] { background: var(--accent); color: #fff; }
+#mvnote { margin-top: 12px; font-size: 13px; color: var(--muted); }
+#mvnote b { color: var(--text); }
+.tag.done { color: var(--accent); background: var(--sel); }
+.mvsub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+#nset { margin-top: 12px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; font-size: 13px; }
+#nset label { display: inline-flex; gap: 4px; align-items: center; }
+.new-only h2 { font-size: 15px; margin: 18px 0 0; }
+.new-only td a { color: inherit; }
+.new-only td button { font-size: 12px; padding: 2px 10px; margin-right: 4px; }
+tr.off td { color: var(--muted); }
 .tag.auto { color: var(--accent); }
 .tag.warn { color: var(--danger); background: var(--danger-bg); }
 button.sedit, button.sconfirm { font-size: 11px; padding: 1px 8px; margin-left: 8px; }
@@ -98,7 +108,7 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
 </head>
 <body>
 <header>
-  <h1>BDレコーダー <select id="rec" title="レコーダー" hidden></select> <span class="views"><button data-view="rec">録画</button><button data-view="sch">予約</button></span></h1>
+  <h1>BDレコーダー <select id="rec" title="レコーダー" hidden></select> <span class="views"><button data-view="rec">録画</button><button data-view="sch">予約</button><button data-view="mv">移動</button><button data-view="new">新作</button></span></h1>
   <div class="meta" id="meta">読み込み中…</div>
   <div class="controls">
     <input type="search" id="q" placeholder="タイトルで絞り込み">
@@ -124,6 +134,8 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
       <option value="played">視聴済みのみ</option>
       <option value="protect">プロテクトのみ</option>
     </select>
+    <select id="nkind" class="new-only" title="種類"><option value="anime">新作アニメ</option><option value="drama">新作ドラマ</option></select>
+    <label class="new-only" style="font-size:13px;display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="nall">受信できない局も出す</label>
     <button id="reload">再読み込み</button>
   </div>
   <nav class="tabs rec-only" id="tabs" role="tablist"></nav>
@@ -148,11 +160,38 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
     </tr></thead>
     <tbody id="rows"></tbody>
   </table>
+  <section class="mv-only">
+    <div id="mvnote"></div>
+    <table>
+      <thead><tr><th class="nosort"><input type="checkbox" id="mvall" title="すべて選択"></th><th class="nosort">日時</th><th class="nosort hide-sm">局</th><th class="nosort num">長さ</th><th class="nosort num hide-sm">容量</th><th class="nosort">タイトル</th></tr></thead>
+      <tbody id="mvrows"></tbody>
+    </table>
+  </section>
+  <section class="new-only">
+    <div id="nset"></div>
+    <h2>予約の待ち</h2>
+    <table>
+      <thead><tr><th class="nosort">作品</th><th class="nosort hide-sm">キーワード</th><th class="nosort">初回</th><th class="nosort">状態</th><th class="nosort"></th></tr></thead>
+      <tbody id="wrows"></tbody>
+    </table>
+    <h2 id="nhead">リスト</h2>
+    <table>
+      <thead><tr><th class="nosort">初回</th><th class="nosort hide-sm">局</th><th class="nosort">作品</th><th class="nosort"></th></tr></thead>
+      <tbody id="nrows"></tbody>
+    </table>
+  </section>
 </main>
 <footer class="rec-only">
   <div class="info" id="selinfo">選択なし</div>
   <button id="clear" disabled>選択解除</button>
+  <button id="mvadd" disabled title="本体でダビングする録画として控える">移動リストに入れる</button>
   <button id="del" class="danger" disabled>削除…</button>
+</footer>
+<footer class="mv-only">
+  <div class="info" id="mvinfo">選択なし</div>
+  <button id="mvprune" disabled>移動済みを外す</button>
+  <button id="mvremove" disabled>リストから外す</button>
+  <button id="mvfinish" class="danger" disabled title="移動先に同じ録画がある元だけを削除">元を削除…</button>
 </footer>
 <footer class="sch-only">
   <div class="info" id="sselinfo">選択なし</div>
@@ -184,6 +223,7 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
   <form id="schform" method="dialog">
     <div style="font-weight:600;margin-bottom:4px">予約を変更</div>
     <div id="schinfo" style="font-size:13px;color:var(--muted);margin-bottom:10px"></div>
+    <p id="snote" style="font-size:13px;margin:0 0 10px" hidden>おまかせ予約は、書き換えてもレコーダーがおまかせの一覧を作り直すと戻ります。ここで変更すると、選んだ設定の<b>通常の予約</b>として作り直し、同じ番組のおまかせ予約は外します。</p>
     <div class="form">
       <label>毎回録画<select id="scond"></select></label>
       <label>録画モード<select id="sq"></select></label>
@@ -206,7 +246,7 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
 </dialog>
 <script>
 const $ = s => document.querySelector(s);
-let titles = [], media = null, sel = new Set(), sortK = 'start', sortDesc = true, opened = new Set(), tab = '';
+let titles = [], moving = new Set(), media = null, sel = new Set(), sortK = 'start', sortDesc = true, opened = new Set(), tab = '';
 try { const g = localStorage.getItem('bdrec.group'); if (g) $('#group').value = g; tab = localStorage.getItem('bdrec.tab') || ''; } catch (e) {}
 
 const hm = s => `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}`;
@@ -223,7 +263,7 @@ async function load() {
     const r = await fetch(api('/api/titles'));
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.status);
-    titles = j.titles; media = j.media;
+    titles = j.titles; media = j.media; moving = new Set(j.moves || []);
     const ids = new Set(titles.map(t => t.id));
     sel = new Set([...sel].filter(i => ids.has(i)));
     let m = `${j.host} ・ ${titles.length} 件 ・ ${hm(titles.reduce((a, t) => a + t.duration, 0))}`;
@@ -266,7 +306,8 @@ function visible() {
 
 function row(t, child) {
   const tags = (t.protect ? '<span class="tag">プロテクト</span>' : '') + (t.recording ? '<span class="tag">録画中</span>' : '') +
-    (t.played ? '' : '<span class="tag new">未視聴</span>') + (t.dest === 'USBHDD' ? '<span class="tag usb">USB</span>' : '');
+    (t.played ? '' : '<span class="tag new">未視聴</span>') + (t.dest === 'USBHDD' ? '<span class="tag usb">USB</span>' : '') +
+    (moving.has(t.id) ? '<span class="tag auto">移動リスト</span>' : '');
   return `<tr class="${sel.has(t.id) ? 'sel' : ''} ${locked(t) ? 'locked' : ''} ${child ? 'child' : ''}" data-id="${t.id}">
     <td><input type="checkbox" ${sel.has(t.id) ? 'checked' : ''} ${locked(t) ? 'disabled title="プロテクト中・録画中は削除できません"' : ''}></td>
     <td class="date">${t.start}</td><td class="num">${hm(t.duration)}</td><td class="num hide-sm">${gb(t.size)}</td>
@@ -310,6 +351,7 @@ function render() {
   const S = titles.filter(t => sel.has(t.id));
   $('#selinfo').textContent = S.length ? `${S.length} 件選択 ・ ${hm(S.reduce((a, t) => a + t.duration, 0))} ・ ${gb(S.reduce((a, t) => a + t.size, 0))}` : `選択なし（表示 ${L.length} 件）`;
   $('#del').disabled = $('#clear').disabled = !S.length;
+  $('#mvadd').disabled = !S.some(t => !moving.has(t.id));
 }
 
 $('#rows').addEventListener('click', e => {
@@ -363,6 +405,7 @@ $('#del').addEventListener('click', () => {
 $('#cancel').addEventListener('click', () => $('#dlg').close());
 $('#ok').addEventListener('click', async () => {
   if (view === 'sch') return deleteSchedules();
+  if (view === 'mv') return finishMoves();
   $('#ok').disabled = true; $('#ok').textContent = '削除中…';
   try {
     const r = await fetch(api('/api/delete'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bdrec': '1' },
@@ -442,7 +485,7 @@ function renderSchedules() {
       (s.recording ? '<span class="tag warn">録画中</span>' : '') +
       // 根拠（同じシリーズ・同じ局×ジャンルの削除）があるものだけ出す。残した例が少ないうちは確率だけだと大半が 50% を超える
       (s.predict && s.predict.p >= 0.5 && s.predict.reason ? `<span class="tag ${s.predict.precheck ? 'warn' : ''}" title="${esc(s.predict.reason || '似た予約の削除傾向から')}">削除候補 ${Math.round(s.predict.p * 100)}%${s.predict.reason ? '・' + esc(s.predict.reason) : ''}</span>` : '') +
-      (s.editable ? '<button class="sedit" title="毎回録画・録画モード・録画先を変更">変更</button>' : '') +
+      (s.editable || (s.creator === 'おまかせ' && !s.recording) ? '<button class="sedit" title="毎回録画・録画モード・録画先を変更">変更</button>' : '') +
       (s.creator === 'おまかせ' && !s.recording ? '<button class="sconfirm" title="通常の予約として登録し直す（おまかせの入れ替えで消えなくなる）">確定</button>' : '');
     html += `<tr class="${ssel.has(s.id) ? 'sel' : ''} ${s.recording ? 'locked' : ''}" data-sid="${esc(s.id)}">
       <td><input type="checkbox" ${ssel.has(s.id) ? 'checked' : ''} ${s.recording ? 'disabled title="録画中は削除できません"' : ''}></td>
@@ -459,7 +502,7 @@ function setView(v) {
   view = v; document.body.dataset.view = v; msg('');
   if (typeof renderAlert === 'function') renderAlert();
   try { localStorage.setItem('bdrec.view', v); } catch (e) {}
-  if (v === 'sch') { scheds ? renderSchedules() : loadSchedules(); } else { load(); }
+  if (v === 'sch') { scheds ? renderSchedules() : loadSchedules(); } else if (v === 'mv') { loadMoves(); } else if (v === 'new') { loadNew(); } else { load(); }
 }
 document.querySelectorAll('.views button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
 $('#sfilter').addEventListener('change', renderSchedules);
@@ -471,10 +514,27 @@ $('#srows').addEventListener('click', e => {
   if (e.target.matches('button.sedit')) return openScheduleEdit(tr.dataset.sid);
   if (e.target.matches('button.sconfirm')) return confirmSchedule(tr.dataset.sid, e.target);
   const s = scheds.schedules.find(x => x.id === tr.dataset.sid); if (!s || s.recording) return;
-  if (ssel.has(s.id)) { ssel.delete(s.id); if (auto.has(s.id)) dismissed.add(s.id); } else ssel.add(s.id);
+  if (ssel.has(s.id)) { ssel.delete(s.id); if (auto.has(s.id)) dismissSchedules([s.id]); } else ssel.add(s.id);
   renderSchedules();
 });
-$('#sclear').addEventListener('click', () => { for (const i of ssel) if (auto.has(i)) dismissed.add(i); ssel.clear(); renderSchedules(); });
+$('#sclear').addEventListener('click', () => { dismissSchedules([...ssel].filter(i => auto.has(i))); ssel.clear(); renderSchedules(); });
+// 最初からチェックした予約を外したら、サーバーに控えて放送時刻まで削除候補に出さない（学習の「残した」には数えない）
+async function dismissSchedules(ids) {
+  ids = ids.filter(i => !dismissed.has(i));
+  if (!ids.length) return;
+  ids.forEach(i => dismissed.add(i));
+  const items = scheds.schedules.filter(s => ids.includes(s.id)).map(s => ({ id: s.id, key: s.key }));
+  try {
+    const r = await fetch(api('/api/schedules/dismiss'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bdrec': '1' },
+      body: JSON.stringify({ items }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    for (const s of scheds.schedules) if (ids.includes(s.id)) { s.predict = null; s.dismissed = true; }
+    renderSchedules();
+  } catch (e) {
+    msg('削除候補から外したことを保存できませんでした（再読み込みすると、またチェックが付きます）: ' + e.message, 'err');
+  }
+}
 $('#sdel').addEventListener('click', () => {
   const S = scheds.schedules.filter(s => ssel.has(s.id));
   $('#dn').textContent = S.length;
@@ -522,7 +582,7 @@ $('#rec').addEventListener('change', () => {
   recId = $('#rec').value;
   try { localStorage.setItem('bdrec.recorder', recId); } catch (e) {}
   // 選択と予約の控えは前のレコーダーのものなので捨てる
-  sel.clear(); ssel.clear(); auto.clear(); dismissed.clear(); scheds = null; titles = []; opened.clear();
+  sel.clear(); ssel.clear(); msel.clear(); moves = null; newData = null; auto.clear(); dismissed.clear(); scheds = null; titles = []; opened.clear();
   alertHidden = false; alertOpen = false; $('#alert').innerHTML = '';
   $('#rows').innerHTML = ''; $('#srows').innerHTML = '';
   setView(view);
@@ -587,8 +647,12 @@ $('#preform').addEventListener('submit', async e => {
 // --- 予約の変更 ---
 let sediting = null;
 function openScheduleEdit(id) {
-  const s = scheds.schedules.find(x => x.id === id); if (!s || !s.editable) return;
+  const s = scheds.schedules.find(x => x.id === id); if (!s || s.recording) return;
+  const isAuto = s.creator === 'おまかせ';
+  if (!s.editable && !isAuto) return;
   sediting = s;
+  $('#snote').hidden = !isAuto;
+  $('#sok').textContent = isAuto ? '通常の予約にして変更' : '変更する';
   const C = scheds.choices;
   const opts = (o, sel) => Object.entries(o).map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
   // 知らない値の予約は、今の値を先頭に出して黙って変えないようにする
@@ -603,9 +667,11 @@ function openScheduleEdit(id) {
 $('#scancel').addEventListener('click', () => $('#schdlg').close());
 $('#schform').addEventListener('submit', async e => {
   e.preventDefault();
-  const s = sediting, body = { id: s.id, key: s.key, condition: $('#scond').value, quality: $('#sq').value, dest: $('#sdest').value };
+  const s = sediting, isAuto = s.creator === 'おまかせ';
+  const body = { id: s.id, key: s.key, condition: $('#scond').value, quality: $('#sq').value, dest: $('#sdest').value, auto: isAuto };
   if (!body.condition || !body.quality) return alert('毎回録画と録画モードを選んでください');
-  if (body.condition === s.conditionID && body.quality === s.quality && body.dest === s.dest) return $('#schdlg').close();
+  // おまかせ予約は、設定が同じでも通常の予約にすること自体が変更になる
+  if (!isAuto && body.condition === s.conditionID && body.quality === s.quality && body.dest === s.dest) return $('#schdlg').close();
   $('#sok').disabled = true; $('#sok').textContent = '変更中…';
   try {
     const r = await fetch(api('/api/schedules/update'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bdrec': '1' },
@@ -613,11 +679,13 @@ $('#schform').addEventListener('submit', async e => {
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.status);
     const C = scheds.choices;
-    msg(`「${j.title}」を変更しました：${C.conditions[j.condition] || j.condition} ・ ${C.qualities[j.quality] || j.quality} ・ ${C.dests[j.dest] || j.dest}（読み直して確認済み）`, 'ok');
+    if (j.confirmed) ssel.delete(s.id);
+    msg(`「${j.title}」を${j.confirmed ? '通常の予約にして' : ''}変更しました：${C.conditions[j.condition] || j.condition} ・ ${C.qualities[j.quality] || j.quality} ・ ${C.dests[j.dest] || j.dest}（読み直して確認済み）` +
+      (j.auto_remaining ? '。おまかせ予約も残っています（二重予約に注意）' : ''), j.auto_remaining ? 'err' : 'ok');
   } catch (err) {
     msg('変更できませんでした: ' + err.message, 'err');
   } finally {
-    $('#schdlg').close(); $('#sok').disabled = false; $('#sok').textContent = '変更する';
+    $('#schdlg').close(); $('#sok').disabled = false;
     loadSchedules();
   }
 });
@@ -698,6 +766,247 @@ $('#alert').addEventListener('click', e => {
     if (view === 'sch') { alertHidden = true; } else { alertOpen = !alertOpen; }
     renderAlert();
   }
+});
+
+// --- 内蔵 HDD ⇔ USB HDD の移動 ---
+// 移す命令が無いので、ダビングは本体で行う。ここではリストに控え、両方の一覧を読み直して移ったかを確かめる
+let moves = null, msel = new Set();
+const DISK = { HDD: '内蔵', USBHDD: 'USB' };
+
+async function post(path, body) {
+  const r = await fetch(api(path), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bdrec': '1' },
+    body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+
+$('#mvadd').addEventListener('click', async () => {
+  const ids = titles.filter(t => sel.has(t.id) && !moving.has(t.id)).map(t => t.id);
+  $('#mvadd').disabled = true;
+  try {
+    const j = await post('/api/moves/add', { ids });
+    msg(`${j.added.length} 件を移動リストに入れました（リストは ${j.total} 件）。「移動」で一覧を見られます`, 'ok');
+    j.added.forEach(i => sel.delete(i));
+  } catch (e) {
+    msg('移動リストに入れられませんでした: ' + e.message, 'err');
+  } finally {
+    load();
+  }
+});
+
+async function loadMoves() {
+  $('#meta').textContent = '読み込み中（内蔵と USB の両方を読み直します）…';
+  try {
+    const r = await fetch(api('/api/moves'));
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    moves = j;
+    const ids = new Set(j.entries.map(e => e.id));
+    msel = new Set([...msel].filter(i => ids.has(i)));
+    renderMoves();
+  } catch (e) {
+    $('#meta').textContent = '';
+    moves = null; $('#mvrows').innerHTML = ''; $('#mvnote').innerHTML = '';
+    msg('移動リストを確かめられませんでした（内蔵と USB の両方が読めないと判定しません）: ' + e.message, 'err');
+  }
+}
+
+function renderMoves() {
+  if (!moves) return;
+  const E = moves.entries, q = norm($('#q').value.trim());
+  const n = k => E.filter(e => e.status === k).length;
+  // まだ移していない分の容量と、移動先の空き
+  let m = `移動リスト ${E.length} 件`;
+  for (const d of ['USBHDD', 'HDD']) {
+    const W = E.filter(e => e.dst === d && (e.status === 'waiting'));
+    if (!W.length) continue;
+    const need = W.reduce((a, e) => a + e.size, 0), md = moves.media[d];
+    m += ` ・ ${DISK[d]}へ ${W.length} 件 ${gb(need)}` + (md && md.total ? `（空き ${gb(md.remain)}）` : '') +
+      (md && md.total && need > md.remain ? ' <span style="color:var(--danger)">空きが足りません</span>' : '');
+  }
+  if (n('moved')) m += ` ・ 移動済み ${n('moved')}`;
+  if (n('copied')) m += ` ・ <span style="color:var(--danger)">元が残っている ${n('copied')}</span>`;
+  $('#meta').innerHTML = m;
+  $('#mvnote').innerHTML = E.length ? `レコーダー本体の<b>ダビング</b>で、「未移動」の録画を移してください。終わったら<b>再読み込み</b>で、移動先に同じ局・同じ開始時刻の録画があるかを確かめます。
+    元が内蔵に残った録画は、確かめたうえで「元を削除」で消せます。` : '移動リストは空です。「録画」で移したい録画を選び、「移動リストに入れる」を押してください。';
+  const tag = e => `<span class="tag ${e.status === 'moved' ? 'done' : e.status === 'waiting' ? '' : 'warn'}">${esc(e.label)}</span>`;
+  const one = t => `${esc(DISK[t.dest])}：${t.start}　${esc(t.title)}`;
+  const L = E.filter(e => !q || norm(e.title).includes(q)).sort((a, b) => a.start < b.start ? 1 : -1);
+  $('#mvrows').innerHTML = L.map(e => {
+    let sub = '';
+    if (e.found.length) sub = e.found.map(t => `<div class="mvsub">→ ${one(t)}</div>`).join('');
+    else if (e.hint.length) sub = `<div class="mvsub">同じ名前の録画が${esc(DISK[e.dst])}にあります（局か開始時刻が違うので、同じ録画とはみなしていません）</div>` +
+      e.hint.map(t => `<div class="mvsub">　${one(t)}</div>`).join('');
+    return `<tr class="${msel.has(e.id) ? 'sel' : ''}" data-mid="${esc(e.id)}">
+      <td><input type="checkbox" ${msel.has(e.id) ? 'checked' : ''}></td>
+      <td class="date">${e.start}</td><td class="hide-sm">${esc(e.channel)}</td><td class="num">${hm(e.duration)}</td><td class="num hide-sm">${gb(e.size)}</td>
+      <td>${esc(e.title)}<span class="tag usb">${esc(DISK[e.src])}→${esc(DISK[e.dst])}</span>${tag(e)}${sub}</td></tr>`;
+  }).join('') || '<tr><td colspan="6">移動リストは空です</td></tr>';
+  $('#mvall').checked = L.length > 0 && L.every(e => msel.has(e.id));
+  const S = E.filter(e => msel.has(e.id)), C = S.filter(e => e.status === 'copied');
+  $('#mvinfo').textContent = S.length ? `${S.length} 件選択` + (C.length ? `（元が残っている ${C.length}）` : '') : '選択なし';
+  $('#mvremove').disabled = !S.length;
+  $('#mvfinish').disabled = !C.length;
+  $('#mvfinish').textContent = C.length ? `元を削除（${C.length}）…` : '元を削除…';
+  $('#mvprune').disabled = !n('moved');
+}
+
+$('#mvrows').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-mid]'); if (!tr) return;
+  msel.has(tr.dataset.mid) ? msel.delete(tr.dataset.mid) : msel.add(tr.dataset.mid);
+  renderMoves();
+});
+$('#mvall').addEventListener('change', e => {
+  const q = norm($('#q').value.trim());
+  moves.entries.filter(x => !q || norm(x.title).includes(q)).forEach(x => e.target.checked ? msel.add(x.id) : msel.delete(x.id));
+  renderMoves();
+});
+$('#q').addEventListener('input', () => view === 'mv' && renderMoves());
+$('#reload').addEventListener('click', () => { if (view === 'mv') loadMoves(); });
+
+async function removeMoves(ids, done) {
+  try {
+    const j = await post('/api/moves/remove', { ids });
+    ids.forEach(i => msel.delete(i));
+    msg(`${j.removed} 件を${done}（リストは ${j.total} 件）`, 'ok');
+  } catch (e) {
+    msg('リストから外せませんでした: ' + e.message, 'err');
+  } finally {
+    loadMoves();
+  }
+}
+$('#mvremove').addEventListener('click', () => removeMoves([...msel], 'リストから外しました。録画そのものは消していません'));
+$('#mvprune').addEventListener('click', () => removeMoves(moves.entries.filter(e => e.status === 'moved').map(e => e.id), 'リストから外しました'));
+
+$('#mvfinish').addEventListener('click', () => {
+  const C = moves.entries.filter(e => msel.has(e.id) && e.status === 'copied');
+  $('#dn').textContent = C.length;
+  $('#dnote').innerHTML = `<p>移動先に同じ局・同じ開始時刻の録画がある、元のほうを削除します。削除の直前に、両方の一覧をもう一度読んで確かめます。</p>`;
+  $('#dlist').innerHTML = C.map(e => `<li>${esc(DISK[e.src])}：${e.start}　${esc(e.title)}<br><small>残る側 → ${e.found.map(t => `${esc(DISK[t.dest])}：${t.start}　${esc(t.title)}`).join(' / ')}</small></li>`).join('');
+  $('#dlg').showModal();
+});
+async function finishMoves() {
+  $('#ok').disabled = true; $('#ok').textContent = '削除中…';
+  try {
+    const ids = moves.entries.filter(e => msel.has(e.id) && e.status === 'copied').map(e => e.id);
+    const j = await post('/api/moves/finish', { ids });
+    const bad = j.results.filter(x => x.error);
+    const skip = j.skipped.length ? `。${j.skipped.length} 件は削除しませんでした（読み直したら状態が変わっていた: ` + j.skipped.map(x => `${x.title}＝${x.status}`).join(' / ') + '）' : '';
+    if (bad.length) msg(`${j.gone} 件削除、${bad.length} 件失敗: ` + bad.map(x => `${x.title}（${x.error}）`).join(' / ') + skip, 'err');
+    else msg(`元を ${j.gone} 件削除しました（一覧から消えたことを確認済み）` + skip, skip ? 'err' : 'ok');
+  } catch (e) {
+    msg('削除できませんでした: ' + e.message, 'err');
+  } finally {
+    $('#dlg').close(); $('#ok').disabled = false; $('#ok').textContent = '削除する';
+    loadMoves();
+  }
+}
+
+// --- 新作アニメ・ドラマと予約の待ち ---
+// 作品名のキーワードで一時的な条件を作り、本体が番組表から入れたおまかせ予約を通常のシリーズ予約にする（newshow.py）
+let newData = null;
+try { $('#nkind').value = localStorage.getItem('bdrec.nkind') || 'anime'; } catch (e) {}
+
+async function loadNew() {
+  $('#meta').textContent = '読み込み中（リストと予約の一覧を読みます）…';
+  try {
+    const r = await fetch(api('/api/new'));
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    newData = j;
+    renderNew();
+  } catch (e) {
+    $('#meta').textContent = '';
+    msg('新作のリストを読み込めませんでした: ' + e.message, 'err');
+  }
+}
+
+function renderNew() {
+  if (!newData) return;
+  const W = newData.watch, C = newData.choices, q = norm($('#q').value.trim());
+  const kind = $('#nkind').value, all = $('#nall').checked;
+  const opts = (o, v) => Object.entries(o).map(([k, l]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const n = k => W.entries.filter(e => e.live === k).length;
+  $('#meta').innerHTML = `待ち ${W.entries.length} 件` + (n('found') ? ` ・ <span style="color:var(--danger)">予約できる ${n('found')} 件</span>` : '') +
+    ` ・ ${W.auto ? '自動で予約する' : '予約は手動'}` + (W.epg_error ? ` ・ <span style="color:var(--danger)">${esc(W.epg_error)}</span>` : '') + Object.entries(newData.errors).map(([k, e]) => ` ・ <span style="color:var(--danger)">${k === 'anime' ? 'アニメ' : 'ドラマ'}のリストを読めない: ${esc(e)}</span>`).join('');
+  $('#nset').innerHTML = `<label><input type="checkbox" id="nauto" ${W.auto ? 'checked' : ''}>番組表に載ったら自動で予約する（30分ごと・サーバーが動いている間）</label>
+    <label>録画モード<select id="nq">${opts(C.qualities, W.quality)}</select></label>
+    <label>録画先<select id="ndest">${opts(C.dests, W.dest)}</select></label>
+    <button id="nrun">今すぐ確認</button>`;
+  const when = e => e.first ? e.first : (e.month ? e.month + '（日時未定）' : '未定');
+  $('#wrows').innerHTML = W.entries.map(e => {
+    const s = e.schedule, last = (e.log || []).slice(-1)[0] || '';
+    const info = s ? `<div class="mvsub">${s.start}　${esc(s.channel)}　${esc(s.title)}（${esc(s.creator === 'おまかせ' ? 'おまかせ' : s.condition)}）</div>` : '';
+    const tag = `<span class="tag ${e.live === 'found' ? 'warn' : e.live === 'reserved' ? 'done' : ''}">${esc(e.label)}</span>`;
+    return `<tr data-wid="${esc(e.id)}"><td>${esc(e.title)}<span class="tag">${esc(e.kind)}</span></td>
+      <td class="hide-sm">${esc(e.keyword)}</td><td class="date">${esc(e.first || '未定')}</td>
+      <td>${tag}${info}${e.error ? `<div class="mvsub" style="color:var(--danger)">${esc(e.error)}</div>` : ''}<div class="mvsub" title="${esc((e.log || []).join('\n'))}">${esc(last)}</div></td>
+      <td style="white-space:nowrap">${e.live === 'found' ? '<button class="wres">予約する</button>' : ''}<button class="wdel" title="待ちから外す（予約は消さない）">外す</button></td></tr>`;
+  }).join('') || '<tr><td colspan="5">待ちはありません。下のリストで「待つ」を押すと入ります</td></tr>';
+  const watching = new Set(W.entries.map(e => e.id));
+  const L = (newData.lists[kind] || []).filter(x => (all || x.receivable) && (!q || norm(x.title).includes(q)))
+    .sort((a, b) => (a.first || a.month || '9') < (b.first || b.month || '9') ? -1 : 1);
+  $('#nhead').textContent = `${kind === 'anime' ? '新作アニメ（しょぼいカレンダー）' : '新作ドラマ（クランクイン！）'} ${L.length} 件`;
+  $('#nrows').innerHTML = L.map(x => {
+    const ch = x.channels.map(c => c.recorder ? esc(c.recorder) : `<span title="この局は受信できない">${esc(c.name)}✕</span>`).join('、') || '未定';
+    return `<tr class="${x.receivable ? '' : 'off'}" data-nid="${esc(x.id)}"><td class="date">${esc(when(x))}</td><td class="hide-sm">${ch}</td>
+      <td><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a></td>
+      <td>${watching.has(x.id) ? '<span class="tag done">待ち中</span>' : x.receivable ? '<button class="nadd">待つ</button>' : ''}</td></tr>`;
+  }).join('') || '<tr><td colspan="4">該当する作品はありません</td></tr>';
+}
+
+async function newPost(path, body, done) {
+  try {
+    const j = await post(path, body);
+    if (done) msg(done(j), 'ok');
+  } catch (e) {
+    msg('できませんでした: ' + e.message, 'err');
+  } finally {
+    loadNew();
+  }
+}
+$('#nkind').addEventListener('change', () => { try { localStorage.setItem('bdrec.nkind', $('#nkind').value); } catch (e) {} renderNew(); });
+$('#nall').addEventListener('change', renderNew);
+$('#q').addEventListener('input', () => view === 'new' && renderNew());
+$('#reload').addEventListener('click', () => { if (view === 'new') loadNew(); });
+$('#nrows').addEventListener('click', e => {
+  if (!e.target.matches('button.nadd')) return;
+  const x = newData.lists[$('#nkind').value].find(i => i.id === e.target.closest('tr').dataset.nid); if (!x) return;
+  // キーワードは番組表の題名に含まれる語。短いと別の番組に当たり、長いと副題や全角・半角の違いで外れる
+  const kw = prompt(`「${x.title}」を番組表で探すキーワード（番組名に含まれる語。2文字以上）`, x.keyword);
+  if (kw === null) return;
+  e.target.disabled = true;
+  newPost('/api/watch/add', { item: x, keyword: kw.trim() }, j => {
+    const w = j.entries.find(i => i.id === x.id) || {};
+    return `「${x.title}」を待ちに入れました` + (w.status === 'found' ? '。もう番組表に載っています' : w.status === 'reserved' ? '。もう予約があります' : '。番組表に載るのを待ちます');
+  });
+});
+$('#wrows').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-wid]'); if (!tr) return;
+  const w = newData.watch.entries.find(i => i.id === tr.dataset.wid); if (!w) return;
+  if (e.target.matches('button.wres')) {
+    if (!confirm(`「${w.schedule.title}」（${w.schedule.start} ${w.schedule.channel}）をシリーズ予約にします（番組追従）。\nシリーズで作れないときは、その曜日の毎週予約にします。`)) return;
+    e.target.disabled = true;
+    newPost('/api/watch/reserve', { id: w.id }, j => {
+      const x = j.entries.find(i => i.id === w.id) || {};
+      return x.status === 'reserved' ? `「${w.title}」を予約しました（一覧で確認済み）` : `予約できませんでした: ${x.error || x.status}`;
+    });
+  }
+  if (e.target.matches('button.wdel')) {
+    if (!confirm(`「${w.title}」を待ちから外します（予約は消しません）。`)) return;
+    newPost('/api/watch/remove', { id: w.id }, () => `「${w.title}」を待ちから外しました`);
+  }
+});
+$('#nset').addEventListener('change', e => {
+  if (!['nauto', 'nq', 'ndest'].includes(e.target.id)) return;
+  newPost('/api/watch/settings', { auto: $('#nauto').checked, quality: $('#nq').value, dest: $('#ndest').value },
+    j => j.auto ? '番組表に載ったら自動で予約します（30分ごと）' : '予約は「予約する」を押したときだけ行います');
+});
+$('#nset').addEventListener('click', e => {
+  if (e.target.id !== 'nrun') return;
+  e.target.disabled = true;
+  newPost('/api/watch/run', {}, j => `${j.stepped.length} 件を確認しました`);
 });
 
 loadRecorders().then(() => { setView(view); if (view === 'rec') loadSchedules(true); });

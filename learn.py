@@ -67,6 +67,34 @@ def record_confirm(recorder_id, s):
         f.write(json.dumps(ev, ensure_ascii=False) + '\n')
 
 
+def _dismiss_path(recorder_id):
+    return _path(recorder_id)[:-len('.jsonl')] + '.dismissed.json'
+
+
+def dismissed(recorder_id, now=None):
+    """利用者が削除候補から外した予約の key（局＋開始時刻＋番組名）→ 開始時刻。放送時刻を過ぎたものは除く。"""
+    now = now or time.strftime('%Y-%m-%d %H:%M')
+    try:
+        with open(_dismiss_path(recorder_id)) as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return {}
+    return {k: v for k, v in d.items() if v >= now}
+
+
+def dismiss(recorder_id, shown):
+    """最初からチェックした予約を、利用者が外した。学習の負例にはせず、放送時刻まで削除候補に出さないだけ。"""
+    d = dismissed(recorder_id)
+    for s in shown:
+        d[features(s)['key']] = s.get('start', '')
+    os.makedirs(DIR, exist_ok=True)
+    p = _dismiss_path(recorder_id)
+    with open(p + '.tmp', 'w') as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(p + '.tmp', p)
+    return len(d)
+
+
 def _examples(recorder_id, now=None):
     now = now or time.strftime('%Y-%m-%d %H:%M')
     label = {}
