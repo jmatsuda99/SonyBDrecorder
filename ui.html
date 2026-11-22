@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BDレコーダー録画一覧</title>
+<style>
+:root {
+  --bg: #f6f6f4; --panel: #fff; --text: #1d1d1f; --muted: #6b6b70; --line: #e3e3e0;
+  --accent: #2b5fd9; --danger: #c62f2f; --danger-bg: #fdecec; --sel: #eaf0fd; --tag: #efefec;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161617; --panel: #1f1f21; --text: #ececec; --muted: #9a9aa0; --line: #333336;
+    --accent: #7aa2ff; --danger: #ff6b6b; --danger-bg: #3a1f1f; --sel: #22304f; --tag: #2c2c2f; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+header { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 16px 16px 8px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 18px; margin: 0 0 4px; }
+.meta { color: var(--muted); font-size: 12px; display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+.bar { height: 6px; width: 160px; background: var(--tag); border-radius: 3px; overflow: hidden; display: inline-block; vertical-align: middle; }
+.bar > i { display: block; height: 100%; background: var(--accent); }
+.controls { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+input[type=search], select { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); }
+input[type=search] { flex: 1; min-width: 180px; }
+button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+main { padding: 0 16px 90px; }
+table { width: 100%; border-collapse: collapse; background: var(--panel); margin-top: 12px; }
+th, td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { font-weight: 600; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; white-space: nowrap; position: sticky; top: 0; background: var(--panel); }
+th.nosort { cursor: default; }
+td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+td.date { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
+tr.sel td { background: var(--sel); }
+tr.locked td { color: var(--muted); }
+.tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--tag); margin-left: 6px; white-space: nowrap; }
+.tag.new { color: var(--accent); }
+footer { position: fixed; bottom: 0; left: 0; right: 0; background: var(--panel); border-top: 1px solid var(--line);
+  padding: 12px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+footer .info { flex: 1; color: var(--muted); }
+.msg { padding: 10px 12px; border-radius: 6px; margin-top: 12px; }
+.msg.err { background: var(--danger-bg); color: var(--danger); }
+.msg.ok { background: var(--sel); }
+dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); max-width: min(640px, calc(100vw - 32px)); width: 100%; padding: 20px; }
+dialog::backdrop { background: rgba(0,0,0,.4); }
+dialog ul { max-height: 50vh; overflow: auto; padding-left: 18px; margin: 8px 0 16px; }
+dialog .warn { color: var(--danger); font-weight: 600; }
+dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 640px) { .hide-sm { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>BDレコーダー録画一覧 <span class="tag" id="hdd">内蔵HDD</span></h1>
+  <div class="meta" id="meta">読み込み中…</div>
+  <div class="controls">
+    <input type="search" id="q" placeholder="タイトルで絞り込み">
+    <select id="filter">
+      <option value="all">すべて</option>
+      <option value="unplayed">未視聴のみ</option>
+      <option value="played">視聴済みのみ</option>
+      <option value="protect">プロテクトのみ</option>
+    </select>
+    <button id="reload">再読み込み</button>
+  </div>
+  <div id="msg"></div>
+</header>
+<main>
+  <table>
+    <thead><tr>
+      <th class="nosort"><input type="checkbox" id="all" title="表示中をすべて選択"></th>
+      <th data-k="start">日時</th>
+      <th data-k="duration" class="num">長さ</th>
+      <th data-k="size" class="num hide-sm">容量</th>
+      <th data-k="title">タイトル</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</main>
+<footer>
+  <div class="info" id="selinfo">選択なし</div>
+  <button id="clear" disabled>選択解除</button>
+  <button id="del" class="danger" disabled>削除…</button>
+</footer>
+<dialog id="dlg">
+  <div class="warn">次の <span id="dn"></span> 件を削除します。元に戻せません。</div>
+  <ul id="dlist"></ul>
+  <div class="actions">
+    <button id="cancel">キャンセル</button>
+    <button id="ok" class="danger">削除する</button>
+  </div>
+</dialog>
+<script>
+const $ = s => document.querySelector(s);
+let titles = [], media = null, sel = new Set(), sortK = 'start', sortDesc = true;
+
+const hm = s => `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}`;
+const gb = mb => (mb / 1000).toFixed(1) + ' GB';
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const norm = s => s.normalize('NFKC').toLowerCase();
+const locked = t => t.protect || t.recording;
+
+function msg(text, kind) { $('#msg').innerHTML = text ? `<div class="msg ${kind}">${esc(text)}</div>` : ''; }
+
+async function load() {
+  $('#meta').textContent = '読み込み中…';
+  try {
+    const r = await fetch('/api/titles');
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    titles = j.titles; media = j.media;
+    const ids = new Set(titles.map(t => t.id));
+    sel = new Set([...sel].filter(i => ids.has(i)));
+    const total = titles.reduce((a, t) => a + t.size, 0);
+    let m = `${j.host} ・ ${titles.length} 件 ・ ${hm(titles.reduce((a, t) => a + t.duration, 0))} ・ ${gb(total)}`;
+    if (media && media.total) {
+      const used = media.total - media.remain;
+      m += ` ・ 空き ${gb(media.remain)} / ${gb(media.total)} <span class="bar"><i style="width:${(used / media.total * 100).toFixed(1)}%"></i></span>`;
+    }
+    $('#meta').innerHTML = m;
+    render();
+  } catch (e) {
+    $('#meta').textContent = '';
+    msg('読み込めませんでした: ' + e.message, 'err');
+  }
+}
+
+function visible() {
+  const q = norm($('#q').value.trim()), f = $('#filter').value;
+  let L = titles.filter(t => (!q || norm(t.title).includes(q)) &&
+    (f === 'all' || (f === 'unplayed' && !t.played) || (f === 'played' && t.played) || (f === 'protect' && t.protect)));
+  L.sort((a, b) => (a[sortK] < b[sortK] ? -1 : a[sortK] > b[sortK] ? 1 : 0) * (sortDesc ? -1 : 1));
+  return L;
+}
+
+function render() {
+  const L = visible();
+  $('#rows').innerHTML = L.map(t => {
+    const tags = (t.protect ? '<span class="tag">プロテクト</span>' : '') + (t.recording ? '<span class="tag">録画中</span>' : '') +
+      (t.played ? '' : '<span class="tag new">未視聴</span>');
+    return `<tr class="${sel.has(t.id) ? 'sel' : ''} ${locked(t) ? 'locked' : ''}" data-id="${t.id}">
+      <td><input type="checkbox" ${sel.has(t.id) ? 'checked' : ''} ${locked(t) ? 'disabled title="プロテクト中・録画中は削除できません"' : ''}></td>
+      <td class="date">${t.start}</td><td class="num">${hm(t.duration)}</td><td class="num hide-sm">${gb(t.size)}</td>
+      <td>${esc(t.title)}${tags}</td></tr>`;
+  }).join('');
+  document.querySelectorAll('th[data-k]').forEach(th => {
+    th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (th.dataset.k === sortK ? (sortDesc ? ' ▼' : ' ▲') : '');
+  });
+  const selectable = L.filter(t => !locked(t));
+  $('#all').checked = selectable.length > 0 && selectable.every(t => sel.has(t.id));
+  const S = titles.filter(t => sel.has(t.id));
+  $('#selinfo').textContent = S.length ? `${S.length} 件選択 ・ ${hm(S.reduce((a, t) => a + t.duration, 0))} ・ ${gb(S.reduce((a, t) => a + t.size, 0))}` : `選択なし（表示 ${L.length} 件）`;
+  $('#del').disabled = $('#clear').disabled = !S.length;
+}
+
+$('#rows').addEventListener('click', e => {
+  const tr = e.target.closest('tr'); if (!tr) return;
+  const t = titles.find(x => x.id === tr.dataset.id); if (!t || locked(t)) return;
+  sel.has(t.id) ? sel.delete(t.id) : sel.add(t.id);
+  render();
+});
+$('#all').addEventListener('change', e => {
+  visible().filter(t => !locked(t)).forEach(t => e.target.checked ? sel.add(t.id) : sel.delete(t.id));
+  render();
+});
+document.querySelectorAll('th[data-k]').forEach(th => th.addEventListener('click', () => {
+  if (sortK === th.dataset.k) sortDesc = !sortDesc; else { sortK = th.dataset.k; sortDesc = sortK !== 'title'; }
+  render();
+}));
+$('#q').addEventListener('input', render);
+$('#filter').addEventListener('change', render);
+$('#reload').addEventListener('click', () => { msg(''); load(); });
+$('#clear').addEventListener('click', () => { sel.clear(); render(); });
+
+$('#del').addEventListener('click', () => {
+  const S = titles.filter(t => sel.has(t.id)).sort((a, b) => a.start < b.start ? 1 : -1);
+  $('#dn').textContent = S.length;
+  $('#dlist').innerHTML = S.map(t => `<li>${t.start}　${esc(t.title)}</li>`).join('');
+  $('#dlg').showModal();
+});
+$('#cancel').addEventListener('click', () => $('#dlg').close());
+$('#ok').addEventListener('click', async () => {
+  $('#ok').disabled = true; $('#ok').textContent = '削除中…';
+  try {
+    const r = await fetch('/api/delete', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bdrec': '1' },
+      body: JSON.stringify({ ids: [...sel] }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    const bad = j.results.filter(x => x.error);
+    if (bad.length) msg(`${j.gone} 件削除、${bad.length} 件失敗: ` + bad.map(x => `${x.title}（${x.error}）`).join(' / '), 'err');
+    else msg(`${j.gone} 件を削除しました（一覧から消えたことを確認済み）`, 'ok');
+    j.results.filter(x => x.gone).forEach(x => sel.delete(x.id));
+  } catch (e) {
+    msg('削除できませんでした: ' + e.message, 'err');
+  } finally {
+    $('#dlg').close(); $('#ok').disabled = false; $('#ok').textContent = '削除する';
+    load();
+  }
+});
+
+load();
+</script>
+</body>
+</html>
