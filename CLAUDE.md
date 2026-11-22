@@ -19,9 +19,14 @@ Sony BDZ レコーダーを LAN から操作するツール。機能と使い方
 ## 動かし方
 
 ```sh
-./server.py --lan        # Mac などから使うとき。起動時に ?k=<トークン> 付き URL が出る
+systemctl --user restart bdrec    # サーバー（--lan）。Python 側を変えたらこれで再起動する
+journalctl --user -u bdrec -f     # サーバーの記録（書き込みの結果 delete:・watch: などの行）
 ./bdrec.py list | schedule | discover
 ```
+
+サーバーは systemd のユーザーサービス `~/.config/systemd/user/bdrec.service` で動かす（2026-11-23〜）。
+入口は `/usr/bin/python3.14` を名指しする（PATH の `python3` は別ツールの仮想環境を指していた）。
+セッションの中で `./server.py --lan` を起動すると、8765 番が使用中で失敗する。
 
 WSL2 で動かして別の端末から開くには、Windows の Hyper-V ファイアウォールで 8765 番を許可しておく
 （`New-NetFirewallHyperVRule`、管理者権限が要る）。
