@@ -10,6 +10,7 @@
 import hmac
 import json
 import os
+import re
 import secrets
 import socket
 import sys
@@ -20,6 +21,8 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bdrec  # noqa: E402
+import epg  # noqa: E402
+import follow  # noqa: E402
 import learn  # noqa: E402
 import newshow  # noqa: E402
 
@@ -54,6 +57,98 @@ def title_json(t, series):
         'recording': t.get('recordingFlag') == '1',
         'played': bool(lp) and lp != 'notplayed',
     }
+
+
+EPG_LIMIT = 300  # 画面に返す件数の上限（件数は全部数えて返す）
+
+
+def epg_json(recorder_id, qs):
+    """保存した番組表の検索。本体に触れるのは予約済みの印を付けるための予約一覧だけで、読めなければ印なしで返す。"""
+    g = lambda k: qs.get(k, [''])[0]
+    names = epg.saved_names(recorder_id)
+    listed = g('all') != '1' and bool(names)
+    bt = g('band') if g('band') in epg.FILES else None
+    genre = int(g('genre')) if g('genre').isdigit() else None
+    sid = None
+    m = re.fullmatch(r'([234]):(\d+)', g('ch'))  # 局は「放送波:サービスID」
+    if m:
+        bt, sid = m.group(1), int(m.group(2))
+    rows = epg.saved(recorder_id)
+    R = epg.search(rows, g('q'), bt=bt, genre=genre, sid=sid, title_only=g('title') == '1', past=g('past') == '1',
+                   channels=set(names) if listed else None)
+    try:
+        S = bdrec.fetch_schedules()
+        idx, cov, sch_error = epg.reserved_index(S), epg.covering(S), None
+        fm = follow.marks(recorder_id, [x for x, _, _ in rows], S)
+    except bdrec.SoapError as e:
+        idx, cov, fm, sch_error = None, None, {}, str(e)
+    out = []
+    for x in R[:EPG_LIMIT]:
+        s = epg.find_reserved(x, idx) if idx else None
+        c = cov(x) if cov and s is None else None
+        f = fm.get((x['bt'], x['sid'], x['eid']))
+        out.append({k: x[k] for k in ('bt', 'sid', 'eid', 'title', 'marks', 'duration', 'genre', 'desc', 'detail')} | {
+            'start': x['start'][:16].replace('T', ' '), 'channel': epg.channel(x, names), 'band': epg.BANDS[x['bt']],
+            'series_key': epg.series_key(x['title']),
+            'reserved': None if s is None else {'id': s['id'], 'condition': bdrec.condition(s.get('scheduledConditionID')),
+                                                'creator': bdrec.CREATORS.get(s.get('reservationCreatorID'), '')},
+            # 毎回録画の予約が後の回として録る見込み（題名と時刻からの推定）
+            'covered': None if c is None else {'id': c['id'], 'condition': bdrec.condition(c.get('scheduledConditionID')),
+                                               'start': c.get('scheduledStartDateTime', '')[:16].replace('T', ' '),
+                                               'title': bdrec.clean(c.get('title', ''))},
+            # このツールが追っているシリーズの回なら、その判定（予約する・再放送として除く など）
+            'follow': None if f is None else {'what': f[0], 'why': f[1], 'title': f[2]}})
+    chs = sorted({(x['bt'], x['sid']) for x, _, _ in rows if not listed or (x['bt'], x['sid']) in names})
+    return {'results': out, 'total': len(R), 'limit': EPG_LIMIT, 'saved': epg.info(recorder_id),
+            'schedules_error': sch_error, 'bands': epg.BANDS, 'genres': bdrec.GENRES,
+            'choices': {'conditions': bdrec.CONDITIONS, 'qualities': bdrec.QUALITIES, 'dests': bdrec.DEST_LABEL},
+            'channels': [{'bt': b, 'sid': i, 'name': epg.channel({'bt': b, 'sid': i}, names)} for b, i in chs]}
+
+
+def planned_json(recorder_id, raw, names):
+    """予約一覧の「シリーズで予約予定」の回（follow.planned）。"""
+    out = []
+    for x, kind, c in follow.planned(recorder_id, raw):
+        j = {'bt': x['bt'], 'sid': x['sid'], 'eid': x['eid'], 'title': x['title'], 'duration': x['duration'],
+             'start': x['start'][:16].replace('T', ' '), 'channel': epg.channel(x, names), 'kind': kind,
+             'series_key': epg.series_key(x['title'])}
+        if kind == 'follow':
+            j |= {'follow_id': c['id'], 'by': f'このツールが追うシリーズ「{c["key"]}」'}
+        else:
+            j |= {'schedule_id': c['id'], 'schedule_key': bdrec.schedule_key(c), 'schedule_title': bdrec.clean(c.get('title', '')),
+                  'series_key': epg.series_key(c.get('title', '')),
+                  'by': f'本体の{bdrec.condition(c.get("scheduledConditionID"))}の予約「{bdrec.clean(c.get("title", ""))}」（推定）'}
+        out.append(j)
+    return out
+
+
+def live_event(body):
+    """要求の番組（放送波・局・event_id）を、本体の今の番組表で引き直す。放送が始まった番組は断る。"""
+    bt, sid, eid = str(body['bt']), int(body['sid']), int(body['eid'])
+    if bt not in epg.FILES:
+        raise ValueError('放送波が知らない値')
+    epg._cache.pop((bdrec.HOST, bt), None)
+    ev = next((x for x in epg.events(bt) if x['sid'] == sid and x['eid'] == eid), None)
+    if ev is None:
+        raise ValueError('本体の番組表にその番組が無い（番組表を取得し直してください）')
+    if ev['start'][:19] <= time.strftime('%Y-%m-%dT%H:%M:%S'):
+        raise ValueError('放送が始まった番組は予約しない')
+    return ev
+
+
+def epg_reserve(body):
+    """番組表の1番組を通常の予約にする。番組は保存した番組表ではなく本体の今の番組表で引き直す（時刻の変更を拾うため）。
+    通常の予約がすでにある番組と、放送が始まった番組は作らない。同じ番組のおまかせ予約は、作成を確かめたあとで外す
+    （bdrec._make_normal）。値の検証と、作成後の読み直しは bdrec.create_from_event が行う。"""
+    vals = (str(body['condition']), str(body['quality']), str(body['dest']))
+    if vals[0] not in bdrec.CONDITIONS or vals[1] not in bdrec.QUALITIES or vals[2] not in bdrec.DESTS:
+        raise ValueError('選択肢に無い値')
+    ev = live_event(body)
+    s = epg.find_reserved(ev, epg.reserved_index(bdrec.fetch_schedules()))
+    if s is not None and s.get('reservationCreatorID') != '1100':
+        raise ValueError(f'通常の予約がもうある（{bdrec.condition(s.get("scheduledConditionID"))}・予約 {s["id"]}）')
+    r = bdrec.create_from_event(ev, *vals)
+    return r | {'start': ev['start'][:16].replace('T', ' '), 'quality': vals[1], 'dest': vals[2]}
 
 
 def moves_json(recorder_id):
@@ -152,21 +247,35 @@ class H(BaseHTTPRequestHandler):
                                        'choices': {'qualities': bdrec.QUALITIES, 'dests': bdrec.DEST_LABEL}})
             except bdrec.SoapError as e:
                 return self.send(502, {'error': str(e)})
+        if path == '/api/follow':
+            try:
+                return self.send(200, follow.status(self.rec['id'], epg.saved_names(self.rec['id'])))
+            except bdrec.SoapError as e:
+                return self.send(502, {'error': str(e)})
+        if path == '/api/epg':
+            return self.send(200, epg_json(self.rec['id'], parse_qs(u.query)))
         if path == '/api/schedules':
             try:
                 names = bdrec.channel_names()
-                S = [bdrec.schedule_json(x, names) for x in bdrec.fetch_schedules()]
+                raw = bdrec.fetch_schedules()
+                S = [bdrec.schedule_json(x, names) for x in raw]
+                try:
+                    planned, planned_error = planned_json(self.rec['id'], raw, names), None
+                except bdrec.SoapError as e:  # 番組表を読めなくても予約一覧は出す
+                    planned, planned_error = [], str(e)
                 model = learn.Model(self.rec['id'])
                 dis = learn.dismissed(self.rec['id'])
                 for x in S:
                     # 利用者が候補から外した予約は、放送時刻まで候補に出さない
                     x['dismissed'] = learn.features(x)['key'] in dis
                     x['predict'] = None if x['dismissed'] else model.predict(x)
+                    x['series_key'] = epg.series_key(x['title'])  # 再放送を除くシリーズの「追う題名の頭」の初期値
                 try:
                     pref = bdrec.fetch_pref()
                 except bdrec.SoapError:
                     pref = None
-                return self.send(200, {'schedules': S, 'pref': pref, 'learn': model.stats(), 'choices': {
+                return self.send(200, {'schedules': S, 'planned': planned, 'planned_error': planned_error,
+                                       'pref': pref, 'learn': model.stats(), 'choices': {
                     'bands': bdrec.PREF_BANDS, 'times': bdrec.PREF_TIMES, 'qualities': bdrec.QUALITIES,
                     'genres': bdrec.GENRES, 'dests': bdrec.DEST_LABEL, 'conditions': bdrec.CONDITIONS}})
             except bdrec.SoapError as e:
@@ -190,7 +299,9 @@ class H(BaseHTTPRequestHandler):
                           '/api/pref/create', '/api/pref/update',
                           '/api/moves/add', '/api/moves/remove', '/api/moves/finish',
                           '/api/watch/add', '/api/watch/remove', '/api/watch/reserve', '/api/watch/run',
-                          '/api/watch/settings'):
+                          '/api/watch/settings', '/api/epg/fetch', '/api/epg/reserve',
+                          '/api/follow/add', '/api/follow/convert', '/api/follow/remove', '/api/follow/run',
+                          '/api/follow/exclude'):
             return self.send(404, {'error': 'not found'})
         if (not self.authorized() or self.headers.get('X-Bdrec') != '1'
                 or 'json' not in (self.headers.get('Content-Type') or '')):
@@ -199,6 +310,45 @@ class H(BaseHTTPRequestHandler):
             return self.send(404, {'error': 'そのレコーダーは recorders.json に無い'})
         try:
             body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)))
+            if u.path.startswith('/api/follow/'):
+                rid, op = self.rec['id'], u.path.rsplit('/', 1)[1]
+                try:
+                    if op == 'add':
+                        e = follow.add(rid, live_event(body), str(body['quality']), str(body['dest']), str(body.get('head') or ''))
+                        r = follow.step(rid, ids={e['id']})
+                    elif op == 'convert':
+                        e = follow.convert(rid, str(body['id']), str(body.get('key', '')),
+                                           body.get('quality') and str(body['quality']), body.get('dest') and str(body['dest']),
+                                           str(body.get('head') or ''), [int(i) for i in body.get('exclude', [])])
+                        r = follow.step(rid, ids={e['id']})
+                    elif op == 'remove':
+                        r = follow.remove(rid, str(body['id']))
+                    elif op == 'exclude':
+                        r = follow.exclude(rid, str(body['id']), int(body['eid']))
+                        print('follow-exclude:', bdrec.HOST, json.dumps(body, ensure_ascii=False), file=sys.stderr)
+                    else:
+                        r = follow.step(rid)
+                except ValueError as e:
+                    print('follow: 断った', bdrec.HOST, op, json.dumps(body, ensure_ascii=False), e, file=sys.stderr)
+                    return self.send(409, {'error': str(e)})
+                if op in ('add', 'convert'):
+                    r['entry'] = next(x for x in r['entries'] if x['id'] == e['id'])
+                return self.send(200, r)
+            if u.path == '/api/epg/reserve':
+                try:
+                    r = epg_reserve(body)
+                except (ValueError, bdrec.SoapError) as e:
+                    # 断られたときも、どの番組に何を送ったかを残す（830 のとき番組が分からなかった）
+                    print('epg-reserve: 失敗', bdrec.HOST, json.dumps(body, ensure_ascii=False), e, file=sys.stderr)
+                    if isinstance(e, bdrec.SoapError):
+                        raise
+                    return self.send(409, {'error': str(e)})
+                print('epg-reserve:', bdrec.HOST, json.dumps(r, ensure_ascii=False), file=sys.stderr)
+                return self.send(200, r)
+            if u.path == '/api/epg/fetch':
+                r = epg.fetch(self.rec['id'])
+                print('epg-fetch:', bdrec.HOST, json.dumps(r, ensure_ascii=False), file=sys.stderr)
+                return self.send(200, r)
             if u.path.startswith('/api/watch/'):
                 rid, op = self.rec['id'], u.path.rsplit('/', 1)[1]
                 try:
@@ -314,7 +464,7 @@ class H(BaseHTTPRequestHandler):
 
 
 class Server(HTTPServer):
-    """新作の待ちを「自動」にしたレコーダーは、30分ごとに進める。要求の処理と同じスレッドで動くので、
+    """新作の待ちを「自動」にしたレコーダーと、このツールが追うシリーズは、30分ごとに進める。要求の処理と同じスレッドで動くので、
     bdrec.use() の接続先の切り替えが要求と混ざらない（そのあいだ要求は待たされる）。"""
     WATCH_SEC = 1800
     next_watch = time.time() + 60
@@ -331,6 +481,14 @@ class Server(HTTPServer):
                 newshow.step(rec['id'])
             except Exception as e:  # 1台の失敗でサーバーを止めない
                 print('watch: 失敗', rec['id'], e, file=sys.stderr)
+        for rec in bdrec.load_recorders():
+            if not follow.load(rec['id'])['entries']:
+                continue
+            try:
+                bdrec.use(rec)
+                follow.step(rec['id'])
+            except Exception as e:
+                print('follow: 失敗', rec['id'], e, file=sys.stderr)
 
 
 def lan_ip():

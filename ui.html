@@ -34,11 +34,23 @@ button.danger { background: var(--danger); border-color: var(--danger); color: #
 .tabs button .c { font-size: 11px; margin-left: 4px; color: var(--muted); font-weight: 400; }
 .tabs button:disabled { opacity: .35; }
 main { padding: 0 16px 90px; }
-body:not([data-view=rec]) .rec-only, body:not([data-view=sch]) .sch-only, body:not([data-view=mv]) .mv-only, body:not([data-view=new]) .new-only { display: none !important; }
+body:not([data-view=rec]) .rec-only, body:not([data-view=sch]) .sch-only, body:not([data-view=mv]) .mv-only, body:not([data-view=new]) .new-only, body:not([data-view=epg]) .epg-only { display: none !important; }
 #rec { font-size: 14px; font-weight: 600; margin-left: 8px; vertical-align: middle; }
 h1 .views { display: inline-flex; margin-left: 12px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; vertical-align: middle; }
 h1 .views button { border: none; border-radius: 0; font-size: 13px; padding: 3px 12px; font-weight: 400; }
-body[data-view=rec] .views [data-view=rec], body[data-view=sch] .views [data-view=sch], body[data-view=mv] .views [data-view=mv], body[data-view=new] .views [data-view=new] { background: var(--accent); color: #fff; }
+body[data-view=rec] .views [data-view=rec], body[data-view=sch] .views [data-view=sch], body[data-view=mv] .views [data-view=mv], body[data-view=new] .views [data-view=new], body[data-view=epg] .views [data-view=epg] { background: var(--accent); color: #fff; }
+label.epg-only { font-size: 13px; display: inline-flex; gap: 4px; align-items: center; }
+#erows tr[data-i] { cursor: pointer; }
+#erows .detail { white-space: pre-wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+#erows td.date { vertical-align: top; }
+#enote { margin-top: 12px; font-size: 13px; color: var(--muted); }
+#efollow { margin-top: 12px; font-size: 13px; }
+#efollow .fl { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 10px; margin-top: 6px; }
+#efollow .fl button { font-size: 11px; padding: 1px 8px; margin-left: 8px; }
+#efollow .fp { font-size: 12px; color: var(--muted); margin-top: 2px; }
+button.eres { font-size: 11px; padding: 1px 8px; margin-left: 8px; border-color: var(--accent); color: var(--accent); }
+.hide-sm-inv { display: none; }
+@media (max-width: 640px) { .hide-sm-inv { display: inline; } }
 #mvnote { margin-top: 12px; font-size: 13px; color: var(--muted); }
 #mvnote b { color: var(--text); }
 .tag.done { color: var(--accent); background: var(--sel); }
@@ -51,7 +63,9 @@ body[data-view=rec] .views [data-view=rec], body[data-view=sch] .views [data-vie
 tr.off td { color: var(--muted); }
 .tag.auto { color: var(--accent); }
 .tag.warn { color: var(--danger); background: var(--danger-bg); }
-button.sedit, button.sconfirm { font-size: 11px; padding: 1px 8px; margin-left: 8px; }
+button.sedit, button.sconfirm, button.sfollow, button.pdel { font-size: 11px; padding: 1px 8px; margin-left: 8px; }
+tr.planned td { color: var(--muted); }
+tr.planned .tag.plan { color: var(--accent); background: none; border: 1px dashed var(--accent); }
 button.sconfirm { border-color: var(--accent); color: var(--accent); }
 #alert .box { margin-top: 10px; border: 1px solid var(--danger); background: var(--danger-bg); border-radius: 8px; padding: 10px 12px; }
 #alert .head { display: flex; gap: 8px; align-items: center; color: var(--danger); font-weight: 600; }
@@ -108,7 +122,7 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
 </head>
 <body>
 <header>
-  <h1>BDレコーダー <select id="rec" title="レコーダー" hidden></select> <span class="views"><button data-view="rec">録画</button><button data-view="sch">予約</button><button data-view="mv">移動</button><button data-view="new">新作</button></span></h1>
+  <h1>BDレコーダー <select id="rec" title="レコーダー" hidden></select> <span class="views"><button data-view="rec">録画</button><button data-view="sch">予約</button><button data-view="mv">移動</button><button data-view="new">新作</button><button data-view="epg">番組表</button></span></h1>
   <div class="meta" id="meta">読み込み中…</div>
   <div class="controls">
     <input type="search" id="q" placeholder="タイトルで絞り込み">
@@ -136,6 +150,13 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
     </select>
     <select id="nkind" class="new-only" title="種類"><option value="anime">新作アニメ</option><option value="drama">新作ドラマ</option></select>
     <label class="new-only" style="font-size:13px;display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="nall">受信できない局も出す</label>
+    <select id="eband" class="epg-only" title="放送波"></select>
+    <select id="ech" class="epg-only" title="局"></select>
+    <select id="egenre" class="epg-only" title="ジャンル"></select>
+    <label class="epg-only"><input type="checkbox" id="etitle">番組名だけ</label>
+    <label class="epg-only"><input type="checkbox" id="epast">終わった番組も</label>
+    <label class="epg-only" title="未契約の CS・サブチャンネルなど、本体のチャンネル一覧に無い局"><input type="checkbox" id="eall">一覧に無い局も</label>
+    <button id="efetch" class="epg-only" title="本体から8日分の番組表を読んで保存する">番組表を取得</button>
     <button id="reload">再読み込み</button>
   </div>
   <nav class="tabs rec-only" id="tabs" role="tablist"></nav>
@@ -178,6 +199,14 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
     <table>
       <thead><tr><th class="nosort">初回</th><th class="nosort hide-sm">局</th><th class="nosort">作品</th><th class="nosort"></th></tr></thead>
       <tbody id="nrows"></tbody>
+    </table>
+  </section>
+  <section class="epg-only">
+    <div id="efollow"></div>
+    <div id="enote"></div>
+    <table>
+      <thead><tr><th class="nosort">日時</th><th class="nosort num">長さ</th><th class="nosort hide-sm">局</th><th class="nosort">番組</th></tr></thead>
+      <tbody id="erows"></tbody>
     </table>
   </section>
 </main>
@@ -232,6 +261,24 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
     <div class="actions" style="margin-top:14px">
       <button type="button" id="scancel">キャンセル</button>
       <button type="submit" id="sok">変更する</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="epgdlg">
+  <form id="epgform" method="dialog">
+    <div style="font-weight:600;margin-bottom:4px">番組表から予約</div>
+    <div id="epginfo" style="font-size:13px;color:var(--muted);margin-bottom:10px"></div>
+    <p id="epgnote" style="font-size:13px;margin:0 0 10px" hidden>この番組にはおまかせ予約が入っています。選んだ設定の<b>通常の予約</b>を作り、作れたことを確かめてから、おまかせ予約を外します。</p>
+    <p id="epgcov" class="warn" style="font-size:13px;margin:0 0 10px" hidden></p>
+    <div class="form">
+      <label>毎回録画<select id="econd"></select></label>
+      <label>録画モード<select id="eq"></select></label>
+      <label>録画先<select id="edest"></select></label>
+    </div>
+    <p style="font-size:12px;color:var(--muted);margin:10px 0 0">番組 ID を付けた予約（番組追従）にします。作ったあと予約一覧を読み直して、番組追従になったかを確かめます。</p>
+    <div class="actions" style="margin-top:14px">
+      <button type="button" id="ecancel">キャンセル</button>
+      <button type="submit" id="eok">予約する</button>
     </div>
   </form>
 </dialog>
@@ -463,7 +510,9 @@ function renderSchedules() {
   $('#meta').innerHTML = `予約 ${S.length} 件（予約 ${S.length - n('おまかせ')} ・ おまかせ ${n('おまかせ')}）` +
     (S.some(s => s.conflict) ? ` ・ <span style="color:var(--danger)">重複 ${S.filter(s => s.conflict).length} 件</span>` : '') +
     (scheds.learn ? ` ・ 学習: 削除 ${scheds.learn.deleted} 件 / 残した ${scheds.learn.kept} 件` +
-      (S.some(s => s.predict && s.predict.precheck) ? `（削除候補 ${S.filter(s => s.predict && s.predict.precheck).length} 件に最初からチェック）` : '') : '');
+      (S.some(s => s.predict && s.predict.precheck) ? `（削除候補 ${S.filter(s => s.predict && s.predict.precheck).length} 件に最初からチェック）` : '') : '') +
+    ((scheds.planned || []).length ? ` ・ シリーズで予約予定 ${scheds.planned.length} 件` : '') +
+    (scheds.planned_error ? ` ・ <span style="color:var(--danger)">番組表を読めないので、シリーズで予約予定の回は出していません</span>` : '');
   const P = scheds.pref;
   $('#pref').innerHTML = P === null ? 'おまかせ・まる録の条件を読めませんでした' : !P.length ? 'おまかせ・まる録の条件はありません' :
     'おまかせ・まる録の条件:' + P.map(p => `<span class="card ${p.editable ? 'edit' : ''}" data-pid="${esc(p.id)}" title="${p.editable ? 'クリックで編集' : 'レコーダーのプリセット条件（ここからは変更できません）'}">${p.editable ? '' : '🔒 '}${esc(p.name || '(名前なし)')}<small>${esc([
@@ -472,13 +521,22 @@ function renderSchedules() {
   if (P !== null) $('#pref').insertAdjacentHTML('beforeend', '<button id="padd">＋ 条件を追加</button>');
   const L = S.filter(s => (!q || norm(s.title).includes(q) || norm(s.channel).includes(q)) &&
     (!f || (f === 'auto' && s.creator === 'おまかせ') || (f === 'manual' && s.creator !== 'おまかせ') || (f === 'conflict' && s.conflict)));
+  // シリーズで予約予定の回（まだ予約になっていない回）も、同じ日の並びに入れる。予約のみ・すべての表示で出す
+  const PL = (scheds.planned || []).map((p, i) => ({ ...p, pi: i })).filter(p => (!f || f === 'manual') &&
+    (!q || norm(p.title).includes(q) || norm(p.channel).includes(q)));
+  const items = [...L, ...PL].sort((a, b) => a.start < b.start ? -1 : a.start > b.start ? 1 : 0);
   let day = '', html = '';
-  for (const s of L) {
+  for (const s of items) {
     const d = s.start.slice(0, 10);
     if (d !== day) {
       day = d;
       const dt = new Date(d + 'T00:00:00');
       html += `<tr class="grp nosel"><td></td><td colspan="4">${d.slice(5).replace('-', '/')}（${WD[dt.getDay()]}）<span class="sub">${L.filter(x => x.start.startsWith(d)).length} 件</span></td></tr>`;
+    }
+    if (s.pi !== undefined) {
+      html += `<tr class="planned nosel" data-pi="${s.pi}"><td></td><td class="date">${s.start.slice(11)}</td><td class="num">${hm(s.duration)}</td>
+        <td class="hide-sm">${esc(s.channel)}</td><td>${esc(s.title)}<span class="tag plan" title="${esc(s.by)}">シリーズで予約予定${s.kind === 'device' ? '（本体）' : ''}</span><button class="pdel" title="この回だけ予約しない">削除</button></td></tr>`;
+      continue;
     }
     const tags = `<span class="tag ${s.creator === 'おまかせ' ? 'auto' : ''}">${esc(s.creator === 'おまかせ' ? 'おまかせ' : s.condition)}</span>` +
       (s.dest === 'USBHDD' ? '<span class="tag usb">USB</span>' : '') + (s.conflict ? '<span class="tag warn">重複</span>' : '') +
@@ -486,6 +544,7 @@ function renderSchedules() {
       // 根拠（同じシリーズ・同じ局×ジャンルの削除）があるものだけ出す。残した例が少ないうちは確率だけだと大半が 50% を超える
       (s.predict && s.predict.p >= 0.5 && s.predict.reason ? `<span class="tag ${s.predict.precheck ? 'warn' : ''}" title="${esc(s.predict.reason || '似た予約の削除傾向から')}">削除候補 ${Math.round(s.predict.p * 100)}%${s.predict.reason ? '・' + esc(s.predict.reason) : ''}</span>` : '') +
       (s.editable || (s.creator === 'おまかせ' && !s.recording) ? '<button class="sedit" title="毎回録画・録画モード・録画先を変更">変更</button>' : '') +
+      (s.editable && s.conditionID.startsWith('S') ? '<button class="sfollow" title="本体のシリーズ予約を外し、このツールが再放送を除いて追う形に切り替える">再放送を除く</button>' : '') +
       (s.creator === 'おまかせ' && !s.recording ? '<button class="sconfirm" title="通常の予約として登録し直す（おまかせの入れ替えで消えなくなる）">確定</button>' : '');
     html += `<tr class="${ssel.has(s.id) ? 'sel' : ''} ${s.recording ? 'locked' : ''}" data-sid="${esc(s.id)}">
       <td><input type="checkbox" ${ssel.has(s.id) ? 'checked' : ''} ${s.recording ? 'disabled title="録画中は削除できません"' : ''}></td>
@@ -502,7 +561,7 @@ function setView(v) {
   view = v; document.body.dataset.view = v; msg('');
   if (typeof renderAlert === 'function') renderAlert();
   try { localStorage.setItem('bdrec.view', v); } catch (e) {}
-  if (v === 'sch') { scheds ? renderSchedules() : loadSchedules(); } else if (v === 'mv') { loadMoves(); } else if (v === 'new') { loadNew(); } else { load(); }
+  if (v === 'sch') { scheds ? renderSchedules() : loadSchedules(); } else if (v === 'mv') { loadMoves(); } else if (v === 'new') { loadNew(); } else if (v === 'epg') { loadEpg(); loadFollow(); } else { load(); }
 }
 document.querySelectorAll('.views button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
 $('#sfilter').addEventListener('change', renderSchedules);
@@ -510,8 +569,10 @@ $('#q').addEventListener('input', () => view === 'sch' && renderSchedules());
 $('#reload').addEventListener('click', () => { if (view === 'sch') loadSchedules(); });
 
 $('#srows').addEventListener('click', e => {
+  if (e.target.matches('button.pdel')) return deletePlanned(scheds.planned[+e.target.closest('tr').dataset.pi], e.target);
   const tr = e.target.closest('tr[data-sid]'); if (!tr) return;
   if (e.target.matches('button.sedit')) return openScheduleEdit(tr.dataset.sid);
+  if (e.target.matches('button.sfollow')) return convertSeries(tr.dataset.sid, e.target);
   if (e.target.matches('button.sconfirm')) return confirmSchedule(tr.dataset.sid, e.target);
   const s = scheds.schedules.find(x => x.id === tr.dataset.sid); if (!s || s.recording) return;
   if (ssel.has(s.id)) { ssel.delete(s.id); if (auto.has(s.id)) dismissSchedules([s.id]); } else ssel.add(s.id);
@@ -657,7 +718,8 @@ function openScheduleEdit(id) {
   const opts = (o, sel) => Object.entries(o).map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
   // 知らない値の予約は、今の値を先頭に出して黙って変えないようにする
   const cond = C.conditions[s.conditionID] ? '' : `<option value="${esc(s.conditionID)}" selected disabled>今の設定（${esc(s.conditionID)}）</option>`;
-  $('#scond').innerHTML = cond + opts(C.conditions, s.conditionID);
+  $('#scond').innerHTML = cond + opts(C.conditions, s.conditionID).replace('>シリーズ<', '>シリーズ（本体・再放送も録る）<') +
+    '<option value="follow">シリーズ（再放送を除く・このツールが追う）</option>';
   const q = C.qualities[s.quality] ? '' : `<option value="${esc(s.quality)}" selected disabled>今の設定（${esc(s.quality)}）</option>`;
   $('#sq').innerHTML = q + opts(C.qualities, s.quality);
   $('#sdest').innerHTML = opts(C.dests, s.dest);
@@ -669,6 +731,24 @@ $('#schform').addEventListener('submit', async e => {
   e.preventDefault();
   const s = sediting, isAuto = s.creator === 'おまかせ';
   const body = { id: s.id, key: s.key, condition: $('#scond').value, quality: $('#sq').value, dest: $('#sdest').value, auto: isAuto };
+  if (body.condition === 'follow') {
+    if (!confirm(`「${s.title}」のシリーズを、このツールが再放送を除いて追う形にします。\n` +
+      (isAuto ? 'このおまかせ予約は、選んだ設定の通常の予約（1回）にします。' : s.conditionID === '1' ? 'この予約はそのまま残します。' :
+        `本体の${s.condition}の予約は外し、番組表に載っている新しい回を1回ずつ予約し直します。`) +
+      '\n以後はサーバーが動いている間、30分ごとに新しい回を予約します。')) return;
+    const head = askHead(s.title, s.series_key); if (head === null) return;
+    $('#sok').disabled = true; $('#sok').textContent = '切り替え中…';
+    try {
+      const j = await post('/api/follow/convert', { id: s.id, key: s.key, quality: body.quality, dest: body.dest, head });
+      msg(followMsg(j.entry, `「${j.entry.title}」を、再放送を除いてこのツールが追う形にしました`), j.entry.error ? 'err' : 'ok');
+    } catch (err) {
+      msg('切り替えられませんでした: ' + err.message, 'err');
+    } finally {
+      $('#schdlg').close(); $('#sok').disabled = false;
+      loadSchedules();
+    }
+    return;
+  }
   if (!body.condition || !body.quality) return alert('毎回録画と録画モードを選んでください');
   // おまかせ予約は、設定が同じでも通常の予約にすること自体が変更になる
   if (!isAuto && body.condition === s.conditionID && body.quality === s.quality && body.dest === s.dest) return $('#schdlg').close();
@@ -1008,6 +1088,255 @@ $('#nset').addEventListener('click', e => {
   e.target.disabled = true;
   newPost('/api/watch/run', {}, j => `${j.stepped.length} 件を確認しました`);
 });
+
+// --- 番組表の検索 ---
+// 「番組表を取得」で本体の8日分の番組表をサーバーに保存し、検索は保存したものに対して行う（本体が待機中でも探せる）。
+// 語は空白区切りで AND、-語 で除外。番組名・番組内容・出演者を、全角・半角をそろえて探す
+let epgData = null, epgOpen = new Set(), epgTimer = null, epgSeq = 0;
+
+function epgUrl() {
+  const p = new URLSearchParams({ q: $('#q').value.trim(), band: $('#eband').value, ch: $('#ech').value, genre: $('#egenre').value,
+    title: $('#etitle').checked ? '1' : '', past: $('#epast').checked ? '1' : '', all: $('#eall').checked ? '1' : '' });
+  if (recId) p.set('r', recId);
+  return '/api/epg?' + p;
+}
+
+async function loadEpg() {
+  const seq = ++epgSeq;
+  $('#meta').textContent = '検索中…';
+  try {
+    const r = await fetch(epgUrl());
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    if (seq !== epgSeq) return;  // 入力中に古い応答が後から届いたら捨てる
+    epgData = j; epgOpen.clear();
+    renderEpg();
+  } catch (e) {
+    $('#meta').textContent = '';
+    msg('番組表を検索できませんでした: ' + e.message, 'err');
+  }
+}
+
+function epgSelects() {
+  const D = epgData, opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`;
+  const b = $('#eband').value, ch = $('#ech').value, g = $('#egenre').value;
+  $('#eband').innerHTML = opt('', 'すべての放送', b) + Object.entries(D.bands).map(([k, l]) => opt(k, l, b)).join('');
+  const C = D.channels.filter(c => !b || c.bt === b);
+  $('#ech').innerHTML = opt('', 'すべての局', ch) + C.map(c => opt(`${c.bt}:${c.sid}`, c.name, ch)).join('');
+  $('#egenre').innerHTML = opt('', 'すべてのジャンル', g) + D.genres.map((x, i) => opt(String(i), x, g)).join('');
+}
+
+function renderEpg() {
+  const D = epgData; if (!D) return;
+  epgSelects();
+  const S = Object.entries(D.saved);
+  if (!S.length) {
+    $('#meta').textContent = '';
+    $('#enote').textContent = '番組表がまだ保存されていません。「番組表を取得」を押してください（本体の電源が入っているときだけ読めます）。';
+    $('#erows').innerHTML = '';
+    return;
+  }
+  $('#meta').innerHTML = `${D.total} 件` + (D.total > D.limit ? `（先頭 ${D.limit} 件を表示）` : '') +
+    ' ・ 保存した番組表: ' + S.map(([bt, t]) => `${esc(D.bands[bt])} ${esc(t.slice(5))}`).join('、') +
+    (D.schedules_error ? ' ・ <span style="color:var(--danger)">予約一覧を読めないので、予約済みの印はありません</span>' : '');
+  $('#enote').textContent = '語は空白で区切るとすべてを含む番組、「-語」でその語を含まない番組。行を押すと番組内容を開きます。';
+  const pad = n => String(n).padStart(2, '0'), t = new Date();
+  const now = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
+  const day = s => { const d = new Date(s.slice(0, 10) + 'T00:00:00'); return `${s.slice(5, 10).replace('-', '/')}(${WD[d.getDay()]}) ${s.slice(11)}`; };
+  $('#erows').innerHTML = D.results.map((x, i) => {
+    const R = x.reserved, open = epgOpen.has(i);
+    const canReserve = x.start > now && !D.schedules_error && (!R || R.creator === 'おまかせ');
+    const tags = x.marks.map(m => `<span class="tag ${m === '新' || m === '初' ? 'new' : ''}">${esc(m)}</span>`).join('') +
+      (R ? `<span class="tag done">${esc(R.creator === 'おまかせ' ? 'おまかせ予約' : '予約済み・' + R.condition)}</span>` : '') +
+      (x.follow && x.follow.what === 'reserve' ? '<span class="tag done" title="このツールが追うシリーズの回。次の確認で予約します">シリーズ（ツール）で予約予定</span>' : '') +
+      (x.follow && x.follow.what === 'rerun' ? `<span class="tag" title="${esc(x.follow.why)}">再放送として除く</span>` : '') +
+      (x.covered ? `<span class="tag done" title="${esc(`${x.covered.start} の予約「${x.covered.title}」（${x.covered.condition}）が、この回も録る見込みです（題名と時刻からの推定）`)}">${esc(x.covered.condition)}予約の対象</span>` : '') +
+      (canReserve ? `<button class="eres">${R ? '通常の予約に' : '予約'}</button>` : '');
+    return `<tr data-i="${i}" class="${R ? 'sel' : ''}"><td class="date">${esc(day(x.start))}</td><td class="num">${hm(x.duration)}</td>
+      <td class="hide-sm">${esc(x.channel)}</td>
+      <td>${esc(x.title)}${tags}<div class="mvsub">${esc(D.genres[x.genre] || '')}<span class="hide-sm-inv"> ・ ${esc(x.channel)}</span></div>
+      ${open ? `<div class="detail">${esc(x.desc)}${x.detail ? '\n\n' + esc(x.detail) : ''}</div>` : x.desc ? `<div class="mvsub">${esc(x.desc.length > 80 ? x.desc.slice(0, 80) + '…' : x.desc)}</div>` : ''}</td></tr>`;
+  }).join('') || '<tr><td colspan="4">該当する番組はありません</td></tr>';
+}
+
+$('#erows').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-i]'); if (!tr) return;
+  const i = +tr.dataset.i;
+  if (e.target.matches('button.eres')) return openEpgReserve(epgData.results[i]);
+  epgOpen.has(i) ? epgOpen.delete(i) : epgOpen.add(i);
+  renderEpg();
+});
+$('#q').addEventListener('input', () => {
+  if (view !== 'epg') return;
+  clearTimeout(epgTimer); epgTimer = setTimeout(loadEpg, 300);
+});
+$('#eband').addEventListener('change', () => { $('#ech').value = ''; loadEpg(); });
+['#ech', '#egenre', '#etitle', '#epast', '#eall'].forEach(id => $(id).addEventListener('change', loadEpg));
+$('#reload').addEventListener('click', () => { if (view === 'epg') loadEpg(); });
+// 番組表からの予約。毎回録画などは前回選んだものを既定にする
+let ereserving = null;
+function openEpgReserve(x) {
+  ereserving = x;
+  const C = epgData.choices;
+  let last = {};
+  try { last = JSON.parse(localStorage.getItem('bdrec.epgres') || '{}'); } catch (e) {}
+  const opts = (o, sel) => Object.entries(o).map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  // 本体のシリーズ予約（S001）は再放送も録る。再放送を除くときは、このツールがシリーズを追う（follow.py）
+  $('#econd').innerHTML = opts({ 1: C.conditions['1'] }, '1') + '<option value="follow">シリーズ（再放送を除く・このツールが追う）</option>' +
+    opts(Object.fromEntries(Object.entries(C.conditions).filter(([k]) => k !== '1').map(([k, l]) => [k, k === 'S001' ? 'シリーズ（本体・再放送も録る）' : l])), '');
+  $('#eq').innerHTML = opts(C.qualities, C.qualities[last.quality] ? last.quality : '230');
+  $('#edest').innerHTML = opts(C.dests, C.dests[last.dest] ? last.dest : 'HDD');
+  $('#epginfo').textContent = `${x.start}（${hm(x.duration)}）　${x.channel}　${x.title}`;
+  $('#epgnote').hidden = !x.reserved;
+  $('#epgcov').hidden = !x.covered;
+  if (x.covered) $('#epgcov').textContent = `${x.covered.start} の予約「${x.covered.title}」（${x.covered.condition}）が、この回も録る見込みです。シリーズ予約が録る回を別に予約しようとすると、本体に断られることがあります（errorCode=830）。`;
+  $('#epgdlg').showModal();
+}
+$('#ecancel').addEventListener('click', () => $('#epgdlg').close());
+$('#epgform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const x = ereserving, C = epgData.choices;
+  const body = { bt: x.bt, sid: x.sid, eid: x.eid, condition: $('#econd').value, quality: $('#eq').value, dest: $('#edest').value };
+  try { localStorage.setItem('bdrec.epgres', JSON.stringify({ quality: body.quality, dest: body.dest })); } catch (e) {}
+  $('#eok').disabled = true; $('#eok').textContent = '予約中…';
+  try {
+    if (body.condition === 'follow') {
+      const head = askHead(x.title, x.series_key); if (head === null) return;
+      const j = await post('/api/follow/add', { bt: x.bt, sid: x.sid, eid: x.eid, quality: body.quality, dest: body.dest, head });
+      msg(followMsg(j.entry, `「${j.entry.title}」のシリーズを、再放送を除いて追い始めました`), j.entry.error ? 'err' : 'ok');
+      loadFollow();
+      return;
+    }
+    const j = await post('/api/epg/reserve', body);
+    msg(`「${j.title}」を予約しました：${j.start} ・ ${C.conditions[j.condition] || j.condition} ・ ${C.qualities[j.quality]} ・ ${C.dests[j.dest]}（読み直して番組追従を確認済み）` +
+      (j.removed_auto ? '。同じ番組のおまかせ予約を外しました' : '') + (j.auto_remaining ? '。おまかせ予約も残っています（二重予約に注意）' : ''),
+      j.auto_remaining ? 'err' : 'ok');
+  } catch (err) {
+    msg('予約できませんでした: ' + err.message, 'err');
+  } finally {
+    $('#epgdlg').close(); $('#eok').disabled = false; $('#eok').textContent = '予約する';
+    scheds = null;  // 予約の画面は次に開いたときに読み直す
+    loadEpg();
+  }
+});
+$('#efetch').addEventListener('click', async () => {
+  const b = $('#efetch');
+  b.disabled = true; b.textContent = '取得中…';
+  try {
+    const j = await post('/api/epg/fetch', {});
+    const parts = Object.entries(j.bands).map(([bt, x]) => `${epgData ? epgData.bands[bt] : bt} ` + (x.error ? `失敗（${x.error}）` : `${x.events} 番組`));
+    const bad = Object.values(j.bands).some(x => x.error);
+    msg((bad ? '一部の番組表を取得できませんでした（前に保存したものを残しています）: ' : '番組表を取得しました: ') + parts.join('、') +
+      (j.names ? '' : '。局名は読めなかったので、前に控えたものを使います'), bad ? 'err' : 'ok');
+  } catch (e) {
+    msg('番組表を取得できませんでした: ' + e.message, 'err');
+  } finally {
+    b.disabled = false; b.textContent = '番組表を取得';
+    loadEpg();
+  }
+});
+
+// --- このツールが追うシリーズ（再放送を除く） ---
+// 本体のシリーズ予約には再放送を除く設定が無いので、番組表で新しい回だけを1回ずつの予約にする（follow.py、30分ごと）
+let followData = null;
+const FOLLOW_WHAT = { reserve: '予約する予定', reserved: '予約あり', rerun: '再放送として除く', device: '本体の毎回録画が録る', gone: '予約が消えている', excluded: '予約予定から外した' };
+
+// 追う題名の頭を利用者に確かめてもらう。番組表の題名がこの文字で始まる番組（同じ局）を追う。null は取りやめ
+function askHead(title, guess) {
+  const h = prompt(`「${title}」\nこのシリーズとして追う番組の、題名の頭を確かめてください（同じ局で、題名がこの文字で始まる番組を追います。` +
+    '副題や回ごとに変わる部分は含めない。短すぎると別の番組に当たります）', guess);
+  return h === null ? null : h.trim();
+}
+
+function followMsg(e, head) {
+  const L = e.log || [], n = k => L.filter(l => l.includes(k)).length;
+  return `${head}：予約 ${n('予約した:')} 件・再放送として除いた ${n('除いた:')} 件` + (e.error ? `。${e.error}` : '');
+}
+
+async function loadFollow() {
+  try {
+    const r = await fetch(api('/api/follow'));
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    followData = j;
+  } catch (e) {
+    followData = { entries: [], error: e.message };
+  }
+  renderFollow();
+}
+
+function renderFollow() {
+  const F = followData;
+  if (!F || (!F.entries.length && !F.error)) { $('#efollow').innerHTML = ''; return; }
+  $('#efollow').innerHTML = `<b>このツールが追うシリーズ</b>（再放送を除く。30分ごとに番組表を見て、新しい回だけを予約）<button id="frun">今すぐ確認</button>` +
+    (F.error ? `<div class="fp" style="color:var(--danger)">読めませんでした: ${esc(F.error)}</div>` : '') +
+    F.entries.map(e => {
+      const P = (e.plan || []).map(p => `<div class="fp">${esc(p.start.slice(5))}　${esc(FOLLOW_WHAT[p.what] || p.what)}${p.why ? '（' + esc(p.why) + '）' : ''}　${esc(p.title)}</div>`).join('');
+      const last = (e.log || []).slice(-1)[0] || '';
+      return `<div class="fl" data-fid="${esc(e.id)}">${esc(e.title)}<span class="tag" title="同じ局で、題名がこの文字で始まる番組を追う">「${esc(e.key)}」</span><span class="tag">${esc(e.channel || '')}</span><span class="tag">${esc(epgData && epgData.choices ? (epgData.choices.qualities[e.quality] || e.quality) + '・' + (epgData.choices.dests[e.dest] || e.dest) : '')}</span><button class="fdel" title="追うのをやめる（作った予約は消さない）">外す</button>
+        ${P || '<div class="fp">番組表（8日分）に、この先の回はありません</div>'}${e.plan_error ? `<div class="fp" style="color:var(--danger)">${esc(e.plan_error)}</div>` : ''}
+        ${e.error ? `<div class="fp" style="color:var(--danger)">${esc(e.error)}</div>` : ''}<div class="fp" title="${esc((e.log || []).join('\n'))}">${esc(last)}</div></div>`;
+    }).join('');
+}
+
+$('#efollow').addEventListener('click', async e => {
+  if (e.target.id === 'frun') {
+    e.target.disabled = true;
+    try { const j = await post('/api/follow/run', {}); msg(`${j.stepped.length} 件のシリーズを確認しました`, 'ok'); }
+    catch (err) { msg('確認できませんでした: ' + err.message, 'err'); }
+    loadFollow(); loadEpg();
+    return;
+  }
+  if (!e.target.matches('button.fdel')) return;
+  const id = e.target.closest('[data-fid]').dataset.fid, f = followData.entries.find(x => x.id === id); if (!f) return;
+  if (!confirm(`「${f.title}」を追うのをやめます（作った予約は消しません）。`)) return;
+  try { await post('/api/follow/remove', { id }); msg(`「${f.title}」を追うのをやめました`, 'ok'); }
+  catch (err) { msg('できませんでした: ' + err.message, 'err'); }
+  loadFollow(); loadEpg();
+});
+
+// シリーズで予約予定の回を1回だけ外す。このツールが追うシリーズなら除外として控える。本体のシリーズ・毎週予約は回ごとに
+// 外せないので、そのシリーズをこのツールが追う形に切り替えて、この回を除いて予約し直す
+async function deletePlanned(p, btn) {
+  if (!p) return;
+  const when = `${p.start}　${p.channel}　${p.title}`;
+  try {
+    if (p.kind === 'follow') {
+      if (!confirm(`次の回を予約しないようにします（同じ回の再放送も予約しません）。\n${when}`)) return;
+      btn.disabled = true;
+      await post('/api/follow/exclude', { id: p.follow_id, eid: p.eid });
+      msg(`「${p.title}」を予約予定から外しました`, 'ok');
+    } else {
+      if (!confirm(`次の回は、${p.by}が録る見込みです。\n${when}\n\n本体のシリーズ・毎週の予約は回ごとに外せません。` +
+        'この回だけ外すには、本体の予約を外して、このツールが再放送を除いて追う形に切り替え、この回を除いて1回ずつ予約し直します。切り替えますか？')) return;
+      const head = askHead(p.schedule_title, p.series_key); if (head === null) return;
+      btn.disabled = true;
+      const j = await post('/api/follow/convert', { id: p.schedule_id, key: p.schedule_key, head, exclude: [p.eid] });
+      msg(followMsg(j.entry, `「${j.entry.title}」を切り替え、「${p.title}」（${p.start}）を除きました`), j.entry.error ? 'err' : 'ok');
+    }
+  } catch (err) {
+    msg('外せませんでした: ' + err.message, 'err');
+  } finally {
+    loadSchedules();
+  }
+}
+
+async function convertSeries(id, btn) {
+  const s = scheds.schedules.find(x => x.id === id); if (!s) return;
+  if (!confirm(`「${s.title}」の本体のシリーズ予約を外し、このツールが再放送を除いて追う形に切り替えます。\n` +
+    '本体のシリーズ予約を消してから、番組表に載っている新しい回を1回ずつ予約し直します（録画モード・録画先は今の設定のまま）。\n' +
+    '以後はサーバーが動いている間、30分ごとに新しい回を予約します。')) return;
+  const head = askHead(s.title, s.series_key); if (head === null) return;
+  btn.disabled = true;
+  try {
+    const j = await post('/api/follow/convert', { id: s.id, key: s.key, head });
+    msg(followMsg(j.entry, `「${j.entry.title}」を切り替えました（本体のシリーズ予約は外したことを確認済み）`), j.entry.error ? 'err' : 'ok');
+  } catch (err) {
+    msg('切り替えられませんでした: ' + err.message, 'err');
+  } finally {
+    loadSchedules();
+  }
+}
 
 loadRecorders().then(() => { setView(view); if (view === 'rec') loadSchedules(true); });
 </script>
