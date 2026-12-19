@@ -38,7 +38,7 @@ _cache = {}
 
 KINDS = {'アニメ': 7, 'ドラマ': 3}  # ARIB ジャンルの大分類（bdrec.GENRES の番号）
 STATUS = {'waiting': '番組表に載るのを待っている', 'found': '予約できます', 'reserved': '予約済み',
-          'notfound': '見つからなかった'}
+          'busy': '予約が重なっていて入らない', 'notfound': '見つからなかった'}
 BAND_BT = {'TRD': ['2'], 'BSD': ['3'], 'CSD': ['4'], 'ALL': ['2', '3', '4']}
 
 
@@ -311,7 +311,7 @@ def find_reserved(e, schedules, names):
 
 def find_event(e, events, names):
     """待ちに当たる番組表の番組。再放送の印が付いたものは除き、最も早いもの。"""
-    C = [ev for ev in events if '再' not in ev['marks']
+    C = [ev for ev in events if '再' not in ev['marks'] and not bdrec.unwanted(ev['title'])
          and _hit(e, ev['title'], ev['bt'], ev['genre'], ev['start'], names.get((ev['bt'], ev['sid'])))]
     return min(C, key=lambda ev: ev['start']) if C else None
 
@@ -331,7 +331,12 @@ def evaluate(e, schedules, events, names):
     if e['status'] == 'reserved':
         return 'reserved', None  # 予約を本体で消したなど。待ちには戻さない
     ev = find_event(e, events, names)
-    return ('found', ev) if ev else ('waiting', None)
+    if ev is None:
+        return 'waiting', None
+    # その時間にチューナーの数だけ通常の予約が重なっていると、本体は errorCode=830 で断る（2026-12-19、
+    # 「風を継ぐもの」の 00:00 に 3 本重なっていて、シリーズ・毎週の両方が 830）。送らずに、重なる予約を見せる
+    peak, _ = bdrec.overlapping(schedules, ev['start'], ev['duration'])
+    return ('busy' if peak >= bdrec.TUNER_COUNT else 'found'), ev
 
 
 def _expired(e, now):
@@ -344,7 +349,7 @@ def step(recorder_id, ids=None, reserve=False, now=None):
     予約の作成は bdrec 側で一覧を読み直して確かめる。1件の失敗で他を止めない。"""
     now = now or datetime.now()
     w = load(recorder_id)
-    active = [e for e in w['entries'] if e['status'] in ('waiting', 'found') and (ids is None or e['id'] in ids)]
+    active = [e for e in w['entries'] if e['status'] in ('waiting', 'found', 'busy') and (ids is None or e['id'] in ids)]
     if not active:
         return {'stepped': [], 'entries': w['entries']}
     schedules = bdrec.fetch_schedules()
@@ -360,6 +365,12 @@ def step(recorder_id, ids=None, reserve=False, now=None):
                 r = _reserve(e, x, w)
                 e['status'], e['schedule_id'] = 'reserved', r['id']
                 schedules = bdrec.fetch_schedules()
+            elif st == 'busy':
+                if e['status'] != 'busy':  # 30分ごとに書き連ねない
+                    _, L = bdrec.overlapping(schedules, x['start'], x['duration'])
+                    _log(e, f'番組表に載ったが、その時間は予約が {len(L)} 本重なっていて入らない'
+                            f'（{x["start"][:16].replace("T", " ")} {x["title"]}）。どれかを消すと次の確認で予約する')
+                e['status'] = 'busy'
             elif st == 'found':
                 if e['status'] != 'found':
                     _log(e, f'番組表に載った（{x["start"][:16].replace("T", " ")} {names.get((x["bt"], x["sid"]), "")} {x["title"]}）')
@@ -408,7 +419,7 @@ def status(recorder_id):
     w = load(recorder_id)
     schedules = bdrec.fetch_schedules()
     names = bdrec.channel_names()
-    active = [e for e in w['entries'] if e['status'] in ('waiting', 'found')]
+    active = [e for e in w['entries'] if e['status'] in ('waiting', 'found', 'busy')]
     try:
         events = _events(active) if active else []
         w['epg_error'] = None
@@ -419,6 +430,10 @@ def status(recorder_id):
         if st == 'waiting' and w['epg_error']:
             st = e['status'] if e['status'] in STATUS else 'waiting'
         e['live'], e['label'] = st, STATUS[st]
+        e['busy'] = None
+        if st == 'busy':
+            _, L = bdrec.overlapping(schedules, x['start'], x['duration'])
+            e['busy'] = [bdrec.schedule_json(s, names) for s in L]
         if x is None:
             e['schedule'] = None
         elif 'eid' in x:

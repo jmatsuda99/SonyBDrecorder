@@ -3,6 +3,7 @@
 
   bdrec.py list [-g 文字列] [--old]       録画一覧（番号・TitleID・ディスク・日時・長さ・タイトル）
   bdrec.py delete <番号|TitleID> ...      確認のうえ削除（--yes で確認省略）
+  bdrec.py protect <番号|TitleID> ...     プロテクトを掛ける（--off で外す）
   bdrec.py schedule [-g 文字列]          予約一覧（おまかせ含む）と、おまかせ・まる録の条件
   bdrec.py discover [--save]             LAN の BDZ を探す（--save で recorders.json に追記）
   共通: -r <名前|IP> で recorders.json のレコーダーを選ぶ（既定は先頭）
@@ -19,6 +20,7 @@ import re
 import socket
 import sys
 import unicodedata
+from datetime import datetime, timedelta
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -350,6 +352,63 @@ def delete_titles(targets):
     return {'results': results, 'gone': sum(x['gone'] for x in results), 'remaining': len(remain)}
 
 
+def protect_titles(targets, protect):
+    """X_UpdateTitle で titleProtectFlag だけを送る（bdzbridge の titleUpdate と同じ形。変える要素だけを入れる）。
+    録画中は送らない（USB HDD の録画は終わると id が変わる。bdzbridge 実測）。もうその状態のものも送らない。
+    送ったあとそのディスクの一覧を読み直し、フラグが変わったかで判定する。応答のOKだけでは成功扱いにしない。"""
+    flag = '1' if protect else '0'
+    results = []
+    for t in targets:
+        r = {'id': t['id'], 'title': clean(t.get('title', '')), 'error': None, 'sent': False}
+        if t.get('recordingFlag') == '1':
+            r['error'] = '録画中'
+        elif t.get('titleProtectFlag', '0') == flag:
+            r['error'] = 'もうプロテクト中' if protect else 'プロテクトされていない'
+        else:
+            elements = (f'<xsrs xmlns="urn:schemas-xsrs-org:metadata-1-0/x_srs/"><item id="{html.escape(t["id"])}">'
+                        f'<titleProtectFlag>{flag}</titleProtectFlag></item></xsrs>')
+            try:
+                call(XSRS, 'X_UpdateTitle', {'Elements': elements})
+                r['sent'] = True
+            except SoapError as e:
+                r['error'] = str(e)
+                for code, why in DELETE_ERRORS.items():
+                    if code != '877' and f'errorCode={code} ' in r['error'] + ' ':
+                        r['error'] = f'{why}（{r["error"]}）'
+        results.append(r)
+    dests = {t.get('recordDestinationID', 'HDD') for t in targets}
+    now = {t['id']: t for d in dests for t in fetch_titles(d)}
+    for r in results:
+        got = now.get(r['id'])
+        r['protect'] = got is not None and got.get('titleProtectFlag') == '1'
+        if r['sent'] and not r['error']:
+            if got is None:
+                r['error'] = '送ったあと一覧に見つからない'
+            elif got.get('titleProtectFlag', '0') != flag:
+                r['error'] = '応答はOKだったが、プロテクトの状態が変わっていない'
+    return {'results': results, 'changed': sum(r['sent'] and not r['error'] for r in results)}
+
+
+def cmd_protect(a):
+    titles = fetch_all()
+    L = select(titles, a.grep, a.old)
+    by_id = {t['id'].lower(): t for t in titles}
+    targets = []
+    for s in a.targets:
+        t = by_id.get(s.lower()) if s.lower().startswith('0x') else \
+            L[int(s) - 1] if s.isdigit() and 1 <= int(s) <= len(L) else None
+        if t is None:
+            sys.exit(f'見つからない: {s}（list で番号か TitleID を確認）')
+        if t not in targets:
+            targets.append(t)
+    r = protect_titles(targets, not a.off)
+    for x in r['results']:
+        print(('失敗: ' if x['error'] else '') + f'{x["id"]} {x["title"]}  プロテクト={"あり" if x["protect"] else "なし"}'
+              + (f'（{x["error"]}）' if x['error'] else ''))
+    if any(x['error'] for x in r['results']):
+        sys.exit(1)
+
+
 # --- 予約 ---
 CDS = ('/DMSContentDirectory', 'urn:schemas-upnp-org:service:ContentDirectory:1')
 # 予約の scheduledChannelID の broadcastingType と、DLNA ライブチューナのコンテナ・id 接頭辞の対応
@@ -609,6 +668,39 @@ def _schedule_elements(s, condition, quality, dest, item_id=''):
             '<portableRecordFile target="preselect" transferPath="none"></portableRecordFile></item></xsrs>')
 
 
+# 題名にこの語がある番組は要らない（利用者の決定、2026-12-19）。このツールは予約を作らず（キーワード予約・追うシリーズ・
+# 新作の待ち）、予約一覧ではいつも削除候補にする（learn.py）。番組表から手で押す予約は止めない
+UNWANTED = [('吹替', '吹替版')]
+
+
+def unwanted(title):
+    """要らない番組なら理由（「吹替版」）、そうでなければ None。全角・半角はそろえて比べる。"""
+    t = unicodedata.normalize('NFKC', title or '')
+    return next((why for word, why in UNWANTED if word in t), None)
+
+
+# ZT2000 のチューナー数。予約 105 件（2026-11-29）で同時に録る予約は最大 3 本、本体の重複判定 0 件
+TUNER_COUNT = 3
+
+
+def overlapping(schedules, start, duration):
+    """[start, start+duration) に重なる通常の予約（おまかせ以外）と、その間に同時に録る本数の最大。
+    おまかせ予約は通常の予約に譲るので数えない。"""
+    a = datetime.strptime(start[:19], '%Y-%m-%dT%H:%M:%S')
+    b = a + timedelta(seconds=int(duration or 0))
+    L = []
+    for s in schedules:
+        if s.get('reservationCreatorID') == '1100' or not s.get('scheduledStartDateTime'):
+            continue
+        x = datetime.strptime(s['scheduledStartDateTime'][:19], '%Y-%m-%dT%H:%M:%S')
+        y = x + timedelta(seconds=int(s.get('scheduledDuration') or 0))
+        if x < b and y > a:
+            L.append((x, y, s))
+    cut = sorted({a} | {x for x, _, _ in L if a < x < b})
+    peak = max((sum(1 for x, y, _ in L if x <= t < y) for t in cut), default=0)
+    return peak, [s for _, _, s in sorted(L, key=lambda v: v[0])]
+
+
 def confirm_schedule(sid, key, condition='1', quality=None, dest=None):
     """おまかせ予約を通常の予約（condition。既定は1回）として作り直す。画質・録画先は指定が無ければ引き継ぐ。"""
     current = fetch_schedules()
@@ -831,7 +923,7 @@ def finish_moves(recorder_id, ids):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='cmd', required=True)
-    for name, f in [('list', cmd_list), ('delete', cmd_delete), ('schedule', cmd_schedule)]:
+    for name, f in [('list', cmd_list), ('delete', cmd_delete), ('protect', cmd_protect), ('schedule', cmd_schedule)]:
         s = sub.add_parser(name)
         s.add_argument('-g', '--grep', help='タイトルの部分一致で絞り込む')
         s.add_argument('--old', action='store_true', help='古い順')
@@ -841,6 +933,8 @@ def main():
     p.add_argument('-r', '--recorder', help='recorders.json の name か host（既定は先頭）')
     sub.choices['delete'].add_argument('targets', nargs='+', help='番号（list と同じ絞り込みで）または TitleID')
     sub.choices['delete'].add_argument('-y', '--yes', action='store_true', help='確認を省略')
+    sub.choices['protect'].add_argument('targets', nargs='+', help='番号（list と同じ絞り込みで）または TitleID')
+    sub.choices['protect'].add_argument('--off', action='store_true', help='プロテクトを外す')
     a = p.parse_args()
     rs = load_recorders()
     rec = next((r for r in rs if a.recorder in (r['name'], r['host'], r['id'])), None) if a.recorder else rs[0]

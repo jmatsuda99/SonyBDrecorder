@@ -44,10 +44,14 @@ label.epg-only { font-size: 13px; display: inline-flex; gap: 4px; align-items: c
 #erows .detail { white-space: pre-wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
 #erows td.date { vertical-align: top; }
 #enote { margin-top: 12px; font-size: 13px; color: var(--muted); }
-#efollow { margin-top: 12px; font-size: 13px; }
-#efollow .fl { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 10px; margin-top: 6px; }
-#efollow .fl button { font-size: 11px; padding: 1px 8px; margin-left: 8px; }
-#efollow .fp { font-size: 12px; color: var(--muted); margin-top: 2px; }
+#efollow, #autorec { margin-top: 12px; font-size: 13px; }
+#efollow .fl, #autorec .fl { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 10px; margin-top: 6px; }
+#efollow .fl button, #autorec button { font-size: 11px; padding: 1px 8px; margin-left: 8px; }
+#efollow .fp, #autorec .fp, #pprev .fp { font-size: 12px; color: var(--muted); margin-top: 2px; }
+#autorec summary { font-size: 12px; color: var(--muted); cursor: pointer; margin-top: 2px; }
+#pprev { max-height: 40vh; overflow: auto; margin: 10px 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+.form [hidden] { display: none; }
+.form label.check { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
 button.eres { font-size: 11px; padding: 1px 8px; margin-left: 8px; border-color: var(--accent); color: var(--accent); }
 .hide-sm-inv { display: none; }
 @media (max-width: 640px) { .hide-sm-inv { display: inline; } }
@@ -91,6 +95,7 @@ td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: t
 td.date { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
 tr.sel td { background: var(--sel); }
 tr.locked td { color: var(--muted); }
+button.unprot { font-size: 11px; padding: 0 6px; margin-left: 4px; }
 tr.grp td { background: var(--tag); cursor: pointer; font-weight: 600; }
 tr.grp.sel td { background: var(--sel); }
 tr.grp .sub { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 8px; white-space: nowrap; }
@@ -166,6 +171,7 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
 <main>
   <section class="sch-only" id="sched">
     <div id="pref"></div>
+    <div id="autorec"></div>
     <table>
       <thead><tr><th class="nosort"></th><th class="nosort">日時</th><th class="nosort num">長さ</th><th class="nosort hide-sm">局</th><th class="nosort">番組</th></tr></thead>
       <tbody id="srows"></tbody>
@@ -214,6 +220,7 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
   <div class="info" id="selinfo">選択なし</div>
   <button id="clear" disabled>選択解除</button>
   <button id="mvadd" disabled title="本体でダビングする録画として控える">移動リストに入れる</button>
+  <button id="protect" disabled title="選んだ録画にプロテクトを掛ける（削除できなくなる。行の「外す」で戻せる）">プロテクト</button>
   <button id="del" class="danger" disabled>削除…</button>
 </footer>
 <footer class="mv-only">
@@ -232,6 +239,8 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
     <div style="font-weight:600;margin-bottom:8px" id="ptitle">おまかせ・まる録の条件を追加</div>
     <p id="pwarn" class="warn" style="font-size:13px" hidden>レコーダー本体で対象チャンネルを絞った条件は、ここで保存すると「すべてのチャンネル」に戻ります（チャンネルの指定は読み取れないため）。</p>
     <div class="form">
+      <label>置き場<select id="pwhere"><option value="device">本体（10件まで）</option><option value="tool">このツール（番組表で探して予約する）</option></select></label>
+      <label class="tool-only">探す範囲<select id="pscope"></select></label>
       <label>キーワード<input id="pk" placeholder="例: ツール・ド・フランス（複数は「,」区切りで5つまで）"></label>
       <label>検索方法<select id="plogic"><option value="OR">いずれかを含む</option><option value="AND">すべてを含む</option></select></label>
       <label>除外ワード<input id="px" placeholder="「,」区切りで2つまで"></label>
@@ -240,9 +249,12 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
       <label>時間帯<select id="ptime"></select></label>
       <label>録画モード<select id="pq"></select></label>
       <label>録画先<select id="pdest"></select></label>
+      <label class="tool-only check"><input type="checkbox" id="prerun" checked>同じ回を2回予約しない（予約済みの回と題名・話数が同じ回を除く。録画済みの回はいつも除く。「再」の印だけでは除かない）</label>
     </div>
-    <p id="pnote">対象チャンネルはここからは指定できません（すべてのチャンネルになります）。絞るときはレコーダー本体で設定してください。</p>
+    <p id="pnote"></p>
+    <div id="pprev" hidden></div>
     <div class="actions">
+      <button type="button" id="pdelete" class="danger" hidden>この条件を消す</button>
       <button type="button" id="pcancel">キャンセル</button>
       <button type="submit" id="pok">追加する</button>
     </div>
@@ -352,7 +364,7 @@ function visible() {
 }
 
 function row(t, child) {
-  const tags = (t.protect ? '<span class="tag">プロテクト</span>' : '') + (t.recording ? '<span class="tag">録画中</span>' : '') +
+  const tags = (t.protect ? '<span class="tag">プロテクト</span>' + (t.recording ? '' : '<button class="unprot" title="プロテクトを外す（削除できるようになる）">外す</button>') : '') + (t.recording ? '<span class="tag">録画中</span>' : '') +
     (t.played ? '' : '<span class="tag new">未視聴</span>') + (t.dest === 'USBHDD' ? '<span class="tag usb">USB</span>' : '') +
     (moving.has(t.id) ? '<span class="tag auto">移動リスト</span>' : '');
   return `<tr class="${sel.has(t.id) ? 'sel' : ''} ${locked(t) ? 'locked' : ''} ${child ? 'child' : ''}" data-id="${t.id}">
@@ -397,7 +409,7 @@ function render() {
   $('#all').checked = selectable.length > 0 && selectable.every(t => sel.has(t.id));
   const S = titles.filter(t => sel.has(t.id));
   $('#selinfo').textContent = S.length ? `${S.length} 件選択 ・ ${hm(S.reduce((a, t) => a + t.duration, 0))} ・ ${gb(S.reduce((a, t) => a + t.size, 0))}` : `選択なし（表示 ${L.length} 件）`;
-  $('#del').disabled = $('#clear').disabled = !S.length;
+  $('#del').disabled = $('#clear').disabled = $('#protect').disabled = !S.length;
   $('#mvadd').disabled = !S.some(t => !moving.has(t.id));
 }
 
@@ -415,7 +427,12 @@ $('#rows').addEventListener('click', e => {
     }
     return render();
   }
-  const t = titles.find(x => x.id === tr.dataset.id); if (!t || locked(t)) return;
+  const t = titles.find(x => x.id === tr.dataset.id);
+  if (t && e.target.matches('button.unprot')) {
+    if (confirm(`「${t.title}」のプロテクトを外します。外すと削除できるようになります。`)) protectTitles([t.id], false);
+    return;
+  }
+  if (!t || locked(t)) return;
   sel.has(t.id) ? sel.delete(t.id) : sel.add(t.id);
   render();
 });
@@ -442,6 +459,27 @@ $('#group').addEventListener('change', () => {
 });
 $('#reload').addEventListener('click', () => { msg(''); if (view === 'rec') load(); });
 $('#clear').addEventListener('click', () => { sel.clear(); render(); });
+
+// プロテクト（X_UpdateTitle の titleProtectFlag）。サーバーが送ったあと一覧を読み直して、状態が変わったかで判定する
+async function protectTitles(ids, on) {
+  const btn = $('#protect'); btn.disabled = true;
+  try {
+    const j = await post('/api/protect', { ids, protect: on });
+    const bad = j.results.filter(x => x.error);
+    const what = on ? 'プロテクトを掛けました' : 'プロテクトを外しました';
+    if (bad.length) msg(`${what}: ${j.changed} 件。できなかったもの ${bad.length} 件: ` + bad.map(x => `${x.title}（${x.error}）`).join(' / '), 'err');
+    else msg(`${what}: ${j.changed} 件（一覧を読み直して確認済み）`, 'ok');
+    if (on) j.results.filter(x => x.protect).forEach(x => sel.delete(x.id));
+  } catch (e) {
+    msg((on ? 'プロテクトを掛け' : 'プロテクトを外せ') + 'られませんでした: ' + e.message, 'err');
+  } finally {
+    load();
+  }
+}
+$('#protect').addEventListener('click', () => {
+  const S = titles.filter(t => sel.has(t.id));
+  if (S.length) protectTitles(S.map(t => t.id), true);
+});
 
 $('#del').addEventListener('click', () => {
   const S = titles.filter(t => sel.has(t.id)).sort((a, b) => a.start < b.start ? 1 : -1);
@@ -495,6 +533,7 @@ async function loadSchedules(quiet) {
       }
     }
     renderSchedules();
+    loadAutorec();
   } catch (e) {
     if (quiet) return;
     $('#meta').textContent = '';
@@ -651,58 +690,187 @@ $('#rec').addEventListener('change', () => {
 });
 
 // --- おまかせ・まる録の条件を追加 ---
-let editing = null;  // 編集中の条件（null なら追加）
+// 本体の条件は全体で10件まで（11件目は 896 で断られる）。11件目からは「このツール」に置き、サーバーが番組表で探して
+// 1回ずつの通常の予約にする（autorec.py）。このツールの条件は、保存の前に当たる番組を必ず見せる
+let editing = null;   // 編集中の本体の条件（null なら追加）
+let aediting = null;  // 編集中のこのツールの条件
+let previewed = null; // 当たる番組を見せた条件（JSON）。入力が変わったら見せ直す
+const DEVICE_MAX = 10;
+const PNOTE = {
+  device: '対象チャンネルはここからは指定できません（すべてのチャンネルになります）。絞るときはレコーダー本体で設定してください。',
+  tool: 'サーバーが30分ごとに本体の番組表（8日分）を探し、当たった回を1回ずつの通常の予約（番組追従）にします。本体のおまかせと違い、あとから入れた予約に譲らないので、予約が2本以上重なる時間は作りません（チューナー3つのうち1つを空けておく）。消した予約は作り直しません。' };
 $('#pref').addEventListener('click', e => {
   const card = e.target.closest('.card.edit');
   if (e.target.id !== 'padd' && !card) return;
   const p = card ? scheds.pref.find(x => x.id === card.dataset.pid) : null;
   if (card && !p) return;
-  editing = p;
-  const C = scheds.choices;
+  openPref(p, null);
+});
+function openPref(p, a) {
+  editing = p; aediting = a; previewed = null;
+  const C = scheds.choices, A = autoData && autoData.choices;
   const opts = (o, sel) => Object.entries(o).map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const full = (scheds.pref || []).length >= DEVICE_MAX;
+  const w = $('#pwhere');
+  w.options[0].textContent = full && !p ? `本体（${DEVICE_MAX}件で満杯）` : `本体（${DEVICE_MAX}件まで）`;
+  w.options[0].disabled = full && !p; w.options[1].disabled = !A;
+  w.value = p ? 'device' : a || (full && A) ? 'tool' : 'device';
+  w.disabled = !!(p || a);
   // 中分類などで指定された条件は「今の指定のまま」を選べるようにする（大分類に丸めて送らない）
   const keep = p && p.genres.length && p.genreMajor === null;
-  const g = p ? (keep ? 'keep' : p.genreMajor === null ? '' : String(p.genreMajor)) : '';
+  const g = p ? (keep ? 'keep' : p.genreMajor === null ? '' : String(p.genreMajor)) : a ? (a.genre === null ? '' : String(a.genre)) : '';
   $('#pgenre').innerHTML = (keep ? `<option value="keep">今の指定のまま（${esc(p.genres.map(x => x.value).join(','))}）</option>` : '') +
     '<option value="">指定しない</option>' + C.genres.map((x, i) => `<option value="${i}">${esc(x)}</option>`).join('');
   $('#pgenre').value = g;
-  $('#pband').innerHTML = opts(C.bands, p ? p.broadcastTypeScope : 'ALL'); $('#ptime').innerHTML = opts(C.times, p ? p.timeScope : 'ALL');
-  $('#pq').innerHTML = opts(C.qualities, p ? p.quality : '230'); $('#pdest').innerHTML = opts(C.dests, p ? p.dest : 'HDD');
-  $('#plogic').value = p && p.logic === 'AND' ? 'AND' : 'OR';
-  $('#pk').value = p ? (p.keyword || []).join(', ') : ''; $('#px').value = p ? (p.excludeKeyword || []).join(', ') : '';
-  $('#ptitle').textContent = p ? `条件「${p.name}」を編集` : 'おまかせ・まる録の条件を追加';
-  $('#pok').textContent = p ? '保存する' : '追加する';
+  const cur = p ? { band: p.broadcastTypeScope, time: p.timeScope, quality: p.quality, dest: p.dest, logic: p.logic,
+    keywords: p.keyword || [], exclude: p.excludeKeyword || [] } : a || { band: 'ALL', time: 'ALL', quality: '230', dest: 'HDD', logic: 'OR', keywords: [], exclude: [] };
+  $('#pband').innerHTML = opts(C.bands, cur.band); $('#ptime').dataset.sel = cur.time;
+  $('#pq').innerHTML = opts(C.qualities, cur.quality); $('#pdest').innerHTML = opts(C.dests, cur.dest);
+  $('#pscope').innerHTML = A ? opts(A.scopes, a ? a.scope : 'title') : '';
+  $('#prerun').checked = a ? a.rerun : true;
+  $('#plogic').value = cur.logic === 'AND' ? 'AND' : 'OR';
+  $('#pk').value = cur.keywords.join(', '); $('#px').value = cur.exclude.join(', ');
+  $('#ptitle').textContent = p ? `条件「${p.name}」を編集` : a ? `このツールの条件「${a.name}」を編集` : 'おまかせ・まる録の条件を追加';
   $('#pwarn').hidden = !p;
+  $('#pdelete').hidden = !a;
+  setWhere();
   $('#prefdlg').showModal(); $('#pk').focus();
-});
+}
+function setWhere() {
+  const tool = $('#pwhere').value === 'tool', A = autoData && autoData.choices;
+  document.querySelectorAll('#prefdlg .tool-only').forEach(x => { x.hidden = !tool; });
+  const times = tool ? A.times : scheds.choices.times, sel = $('#ptime').dataset.sel || 'ALL';
+  $('#ptime').innerHTML = Object.entries(times).map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  $('#pk').placeholder = tool ? `例: ツール・ド・フランス（複数は「,」区切りで${A.max_keywords}個まで）` : '例: ツール・ド・フランス（複数は「,」区切りで5つまで）';
+  $('#px').placeholder = tool ? `「,」区切りで${A.max_keywords}個まで` : '「,」区切りで2つまで';
+  $('#pnote').textContent = PNOTE[tool ? 'tool' : 'device'];
+  previewed = null; $('#pprev').hidden = true;
+  okLabel();
+}
+function okLabel() {
+  const tool = $('#pwhere').value === 'tool';
+  $('#pok').textContent = tool && !previewed ? '当たる番組を見る' : editing || aediting ? '保存する' : '追加する';
+}
+$('#pwhere').addEventListener('change', setWhere);
+$('#ptime').addEventListener('change', () => { $('#ptime').dataset.sel = $('#ptime').value; });
+$('#preform').addEventListener('input', e => { if (e.target.id !== 'pwhere' && previewed) { previewed = null; okLabel(); } });
 $('#pcancel').addEventListener('click', () => $('#prefdlg').close());
+$('#pdelete').addEventListener('click', async () => {
+  const a = aediting; if (!a) return;
+  if (!confirm(`このツールの条件「${a.name}」を消します（作った予約は消しません）。`)) return;
+  try { await post('/api/autorec/remove', { id: a.id }); msg(`条件「${a.name}」を消しました（作った予約は残っています）`, 'ok'); }
+  catch (err) { msg('消せませんでした: ' + err.message, 'err'); }
+  $('#prefdlg').close(); loadAutorec();
+});
+const AUTO_WHAT = { reserve: '予約する', reserved: '予約あり', recorded: '録画済み', skip: '予約しない', rerun: '再放送として除く', device: '本体の毎回録画が録る',
+  gone: '予約が消えている（作り直さない）', conflict: '重複になったので外した', busy: '予約が重なっていて作らない' };
+const planLines = P => P.map(x => `<div class="fp">${esc(x.start.slice(5))}　${esc(x.channel)}　${esc(x.title)}　— ${esc(AUTO_WHAT[x.what] || x.what)}${x.why && x.what !== 'busy' ? '（' + esc(x.why) + '）' : ''}</div>`).join('');
+const planCount = P => Object.entries(P.reduce((m, x) => (m[x.what] = (m[x.what] || 0) + 1, m), {})).map(([k, n]) => `${AUTO_WHAT[k] || k} ${n}`).join('・');
 $('#preform').addEventListener('submit', async e => {
   e.preventDefault();
+  const tool = $('#pwhere').value === 'tool', A = autoData && autoData.choices;
   // 空白では分けない（「ツール ド フランス」が「ド」単独のキーワードになり、ほぼ全番組に当たったため）
   const words = v => v.split(/[,，、]/).map(w => w.trim()).filter(Boolean);
   const body = { keywords: words($('#pk').value), exclude: words($('#px').value), logic: $('#plogic').value,
     genre: $('#pgenre').value, band: $('#pband').value, time: $('#ptime').value, quality: $('#pq').value, dest: $('#pdest').value };
+  if (tool) Object.assign(body, { scope: $('#pscope').value, rerun: $('#prerun').checked });
   if (!body.keywords.length && body.genre === '') return alert('キーワードかジャンルを指定してください');
-  if (body.keywords.length > 5 || body.exclude.length > 2) return alert('キーワードは5つ、除外ワードは2つまでです');
+  if (tool ? body.keywords.length > A.max_keywords || body.exclude.length > A.max_keywords : body.keywords.length > 5 || body.exclude.length > 2)
+    return alert(tool ? `キーワードと除外ワードは、それぞれ${A.max_keywords}個までです` : 'キーワードは5つ、除外ワードは2つまでです');
   if (body.keywords.some(k => k.length < 2)) return alert('1文字のキーワードは使えません（ほぼすべての番組に当たります）');
-  const label = editing ? '保存' : '追加';
+  if (tool && body.genre === 'keep') return alert('ジャンルを選び直してください');
+  const label = editing || aediting ? '保存' : '追加';
   if (editing) body.id = editing.id;
-  $('#pok').disabled = true; $('#pok').textContent = label + '中…';
+  if (aediting) body.id = aediting.id;
+  $('#pok').disabled = true;
   try {
-    const r = await fetch(api(editing ? '/api/pref/update' : '/api/pref/create'), { method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Bdrec': '1' }, body: JSON.stringify(body) });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || r.status);
-    msg(editing ? `条件「${j.pref.name}」を保存しました（読み直して送った内容どおりなのを確認済み）`
-      : `条件「${j.pref.name || body.keywords.join(' ')}」を追加しました（条件の一覧に入ったことを確認済み。予約に反映されるまで時間がかかることがあります）`, 'ok');
+    if (tool && previewed !== JSON.stringify(body)) {
+      // 保存の前に、本体の番組表で当たる番組と、それぞれをどうするかを見せる（書き込みはしない）
+      $('#pok').textContent = '探しています…';
+      const j = await post('/api/autorec/preview', body);
+      const n = j.plan.filter(x => x.what === 'reserve').length;
+      $('#pprev').innerHTML = `<b>いま番組表で当たる番組 ${j.plan.length} 件</b>（${esc(planCount(j.plan)) || 'なし'}）` +
+        (j.error ? `<div class="warn" style="font-size:13px">${esc(j.error)}。このままでは1件も予約しません</div>` :
+          `<div class="fp">${label}すると、すぐに ${n} 件を予約します</div>`) +
+        (j.note ? `<div class="fp">${esc(j.note)}</div>` : '') + planLines(j.plan);
+      $('#pprev').hidden = false;
+      previewed = JSON.stringify(body);
+      return;
+    }
+    $('#pok').textContent = label + '中…';
+    if (tool) {
+      const j = await post(aediting ? '/api/autorec/update' : '/api/autorec/add', body);
+      const c = j.entries.find(x => x.id === (aediting ? aediting.id : j.stepped[0]));
+      msg(`このツールの条件を${label}し、${j.made} 件を予約しました（予約一覧を読み直して確認済み）` +
+        (c && c.error ? `。ただし: ${c.error}` : ''), c && c.error ? 'err' : 'ok');
+    } else {
+      const r = await fetch(api(editing ? '/api/pref/update' : '/api/pref/create'), { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Bdrec': '1' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.status);
+      msg(editing ? `条件「${j.pref.name}」を保存しました（読み直して送った内容どおりなのを確認済み）`
+        : `条件「${j.pref.name || body.keywords.join(' ')}」を追加しました（条件の一覧に入ったことを確認済み。予約に反映されるまで時間がかかることがあります）`, 'ok');
+    }
     $('#prefdlg').close();
     loadSchedules();
   } catch (err) {
     msg(label + 'できませんでした: ' + err.message, 'err');
     $('#prefdlg').close();
   } finally {
-    $('#pok').disabled = false; $('#pok').textContent = editing ? '保存する' : '追加する';
+    $('#pok').disabled = false; okLabel();
   }
+});
+
+// --- このツールのキーワード予約（autorec.py） ---
+let autoData = null;
+async function loadAutorec() {
+  try {
+    const r = await fetch(api('/api/autorec'));
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    autoData = j;
+  } catch (e) {
+    autoData = { entries: [], error: e.message, choices: autoData && autoData.choices };
+  }
+  renderAutorec();
+}
+function renderAutorec() {
+  const A = autoData;
+  if (!A || (!A.entries.length && !A.error)) { $('#autorec').innerHTML = ''; return; }
+  $('#autorec').innerHTML = `<b>このツールのキーワード予約</b>（${A.entries.length} 件。30分ごとに番組表を見て予約）<button id="arun">今すぐ確認</button>` +
+    (A.error ? `<div class="fp" style="color:var(--danger)">読めませんでした: ${esc(A.error)}</div>` : '') +
+    (A.note ? `<div class="fp">${esc(A.note)}</div>` : '') +
+    ((A.exclude_channels || []).length ? '<div class="fp">対象から外した局: ' + A.exclude_channels.map(x =>
+      `<span title="${esc(x.why + '（' + x.added + '）')}">${esc(x.name)}<button class="aon" data-bt="${esc(x.bt)}" data-sid="${x.sid}">戻す</button></span>`).join('　') +
+      '（本体のチューナー一覧に局名が無い局も対象にしません）</div>' : '') +
+    A.entries.map(c => {
+      const P = c.plan || [], last = (c.log || []).slice(-1)[0] || '';
+      return `<div class="fl" data-aid="${esc(c.id)}">${esc(c.name)}<button class="aedit">編集</button>
+        <div class="fp">${esc(c.describe)}</div>
+        <div class="fp">このツールが作った予約 ${c.made} 件${P.length ? '　／　いま当たる番組: ' + esc(planCount(P)) : '　／　いま当たる番組はありません'}</div>
+        ${c.error ? `<div class="fp" style="color:var(--danger)">${esc(c.error)}</div>` : ''}
+        <div class="fp" title="${esc((c.log || []).join('\n'))}">${esc(last)}</div>
+        ${P.length ? `<details><summary>当たった番組 ${P.length} 件</summary>${planLines(P)}</details>` : ''}</div>`;
+    }).join('');
+}
+$('#autorec').addEventListener('click', async e => {
+  if (e.target.id === 'arun') {
+    e.target.disabled = true;
+    try { const j = await post('/api/autorec/run', {}); msg(`${j.stepped.length} 件の条件を確認し、${j.made} 件を予約しました`, 'ok'); }
+    catch (err) { msg('確認できませんでした: ' + err.message, 'err'); }
+    loadSchedules();
+    return;
+  }
+  if (e.target.matches('button.aon')) {
+    const { bt, sid } = e.target.dataset;
+    try { await post('/api/autorec/channel', { bt, sid: Number(sid), exclude: false }); msg('局を対象に戻しました', 'ok'); }
+    catch (err) { msg('戻せませんでした: ' + err.message, 'err'); }
+    loadAutorec();
+    return;
+  }
+  if (!e.target.matches('button.aedit') || !scheds) return;
+  const a = autoData.entries.find(x => x.id === e.target.closest('[data-aid]').dataset.aid);
+  if (a) openPref(null, a);
 });
 
 // --- 予約の変更 ---
@@ -1018,10 +1186,14 @@ function renderNew() {
   $('#wrows').innerHTML = W.entries.map(e => {
     const s = e.schedule, last = (e.log || []).slice(-1)[0] || '';
     const info = s ? `<div class="mvsub">${s.start}　${esc(s.channel)}　${esc(s.title)}（${esc(s.creator === 'おまかせ' ? 'おまかせ' : s.condition)}）</div>` : '';
-    const tag = `<span class="tag ${e.live === 'found' ? 'warn' : e.live === 'reserved' ? 'done' : ''}">${esc(e.label)}</span>`;
+    const tag = `<span class="tag ${e.live === 'found' || e.live === 'busy' ? 'warn' : e.live === 'reserved' ? 'done' : ''}">${esc(e.label)}</span>`;
+    // 予約が重なっていて入らないとき（本体は 830 で断る）は、重なっている予約を並べる。どれかを消すと次の確認で予約する
+    const busy = (e.busy || []).length ? `<div class="mvsub wbusy">この時間に重なっている予約（チューナーは3つ。選んで削除すると、続けてこの番組を予約します）:` +
+      e.busy.map(b => `<br><label><input type="checkbox" data-sid="${esc(b.id)}" ${b.recording ? 'disabled title="録画中は削除しない"' : ''}> ${esc(b.start)}　${esc(b.channel)}　${esc(b.title)}（${esc(b.condition)}${b.dest === 'USBHDD' ? '・USB' : ''}${b.recording ? '・録画中' : ''}）</label>`).join('') +
+      '<br><button class="wfree" disabled>選んだ予約を削除して、この番組を予約</button></div>' : '';
     return `<tr data-wid="${esc(e.id)}"><td>${esc(e.title)}<span class="tag">${esc(e.kind)}</span></td>
       <td class="hide-sm">${esc(e.keyword)}</td><td class="date">${esc(e.first || '未定')}</td>
-      <td>${tag}${info}${e.error ? `<div class="mvsub" style="color:var(--danger)">${esc(e.error)}</div>` : ''}<div class="mvsub" title="${esc((e.log || []).join('\n'))}">${esc(last)}</div></td>
+      <td>${tag}${info}${busy}${e.error ? `<div class="mvsub" style="color:var(--danger)">${esc(e.error)}</div>` : ''}<div class="mvsub" title="${esc((e.log || []).join('\n'))}">${esc(last)}</div></td>
       <td style="white-space:nowrap">${e.live === 'found' ? '<button class="wres">予約する</button>' : ''}<button class="wdel" title="待ちから外す（予約は消さない）">外す</button></td></tr>`;
   }).join('') || '<tr><td colspan="5">待ちはありません。下のリストで「待つ」を押すと入ります</td></tr>';
   const watching = new Set(W.entries.map(e => e.id));
@@ -1062,9 +1234,41 @@ $('#nrows').addEventListener('click', e => {
     return `「${x.title}」を待ちに入れました` + (w.status === 'found' ? '。もう番組表に載っています' : w.status === 'reserved' ? '。もう予約があります' : '。番組表に載るのを待ちます');
   });
 });
+$('#wrows').addEventListener('change', e => {
+  const box = e.target.closest('.wbusy'); if (!box || !e.target.matches('input[data-sid]')) return;
+  box.querySelector('button.wfree').disabled = !box.querySelector('input[data-sid]:checked');
+});
+// 重なっている予約を消してチューナーを空け、続けて新作を予約する。削除は一覧で消えたことを確かめ、全部消えたときだけ予約に進む
+async function freeAndReserve(w, ids, btn) {
+  const S = w.busy.filter(b => ids.includes(b.id));
+  const every = S.filter(b => b.conditionID && b.conditionID !== '1');
+  if (!confirm(`次の予約を削除して、「${w.title}」（${w.schedule.start} ${w.schedule.channel}）を予約します。\n\n` +
+    S.map(b => `・${b.start} ${b.channel} ${b.title}（${b.condition}）`).join('\n') +
+    (every.length ? `\n\n※ ${every.map(b => b.title).join('、')} は${every.map(b => b.condition).join('・')}の予約です。削除すると、この先の回も含めて予約の設定ごと消えます。` : ''))) return;
+  btn.disabled = true;
+  try {
+    const d = await post('/api/schedules/delete', { items: S.map(b => ({ id: b.id, key: b.key, title: b.title })), learn: false });
+    const bad = d.results.filter(x => !x.gone);
+    if (bad.length) throw new Error(`${d.gone} 件は削除したが、${bad.length} 件は消せなかったので予約に進みません: ` + bad.map(x => `${x.title}（${x.error}）`).join(' / '));
+    const j = await post('/api/watch/reserve', { id: w.id });
+    const x = j.entries.find(i => i.id === w.id) || {};
+    if (x.status === 'reserved') msg(`${d.gone} 件の予約を削除し、「${w.title}」を予約しました（どちらも一覧で確認済み）`, 'ok');
+    else msg(`${d.gone} 件の予約を削除しましたが、「${w.title}」はまだ予約できていません: ${x.error || (x.status === 'busy' ? 'まだ予約が重なっている' : x.status)}`, 'err');
+  } catch (err) {
+    msg('できませんでした: ' + err.message, 'err');
+  } finally {
+    loadNew();
+    if (scheds) loadSchedules(true);
+  }
+}
 $('#wrows').addEventListener('click', e => {
   const tr = e.target.closest('tr[data-wid]'); if (!tr) return;
   const w = newData.watch.entries.find(i => i.id === tr.dataset.wid); if (!w) return;
+  if (e.target.matches('button.wfree')) {
+    const ids = [...tr.querySelectorAll('.wbusy input[data-sid]:checked')].map(i => i.dataset.sid);
+    if (ids.length) freeAndReserve(w, ids, e.target);
+    return;
+  }
   if (e.target.matches('button.wres')) {
     if (!confirm(`「${w.schedule.title}」（${w.schedule.start} ${w.schedule.channel}）をシリーズ予約にします（番組追従）。\nシリーズで作れないときは、その曜日の毎週予約にします。`)) return;
     e.target.disabled = true;
@@ -1150,6 +1354,7 @@ function renderEpg() {
       (R ? `<span class="tag done">${esc(R.creator === 'おまかせ' ? 'おまかせ予約' : '予約済み・' + R.condition)}</span>` : '') +
       (x.follow && x.follow.what === 'reserve' ? '<span class="tag done" title="このツールが追うシリーズの回。次の確認で予約します">シリーズ（ツール）で予約予定</span>' : '') +
       (x.follow && x.follow.what === 'rerun' ? `<span class="tag" title="${esc(x.follow.why)}">再放送として除く</span>` : '') +
+      (x.recorded ? `<span class="tag done" title="${esc('同じ回の録画がある（' + x.recorded + '）')}">録画済み</span>` : '') +
       (x.covered ? `<span class="tag done" title="${esc(`${x.covered.start} の予約「${x.covered.title}」（${x.covered.condition}）が、この回も録る見込みです（題名と時刻からの推定）`)}">${esc(x.covered.condition)}予約の対象</span>` : '') +
       (canReserve ? `<button class="eres">${R ? '通常の予約に' : '予約'}</button>` : '');
     return `<tr data-i="${i}" class="${R ? 'sel' : ''}"><td class="date">${esc(day(x.start))}</td><td class="num">${hm(x.duration)}</td>
@@ -1239,7 +1444,7 @@ $('#efetch').addEventListener('click', async () => {
 // --- このツールが追うシリーズ（再放送を除く） ---
 // 本体のシリーズ予約には再放送を除く設定が無いので、番組表で新しい回だけを1回ずつの予約にする（follow.py、30分ごと）
 let followData = null;
-const FOLLOW_WHAT = { reserve: '予約する予定', reserved: '予約あり', rerun: '再放送として除く', device: '本体の毎回録画が録る', gone: '予約が消えている', excluded: '予約予定から外した' };
+const FOLLOW_WHAT = { reserve: '予約する予定', reserved: '予約あり', skip: '予約しない', rerun: '再放送として除く', device: '本体の毎回録画が録る', gone: '予約が消えている', excluded: '予約予定から外した' };
 
 // 追う題名の頭を利用者に確かめてもらう。番組表の題名がこの文字で始まる番組（同じ局）を追う。null は取りやめ
 function askHead(title, guess) {

@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import autorec  # noqa: E402
 import bdrec  # noqa: E402
 import epg  # noqa: E402
 import follow  # noqa: E402
@@ -74,6 +75,10 @@ def epg_json(recorder_id, qs):
     if m:
         bt, sid = m.group(1), int(m.group(2))
     rows = epg.saved(recorder_id)
+    try:  # 録画済みの回の印（このツールのキーワード予約と同じ判定）。録画一覧は10分キャッシュ
+        eps, have = autorec.recorded_index([x for x, _, _ in rows], autorec.recorded(recorder_id))
+    except bdrec.SoapError:
+        eps, have = (lambda t: []), {}
     R = epg.search(rows, g('q'), bt=bt, genre=genre, sid=sid, title_only=g('title') == '1', past=g('past') == '1',
                    channels=set(names) if listed else None)
     try:
@@ -97,7 +102,8 @@ def epg_json(recorder_id, qs):
                                                'start': c.get('scheduledStartDateTime', '')[:16].replace('T', ' '),
                                                'title': bdrec.clean(c.get('title', ''))},
             # このツールが追っているシリーズの回なら、その判定（予約する・再放送として除く など）
-            'follow': None if f is None else {'what': f[0], 'why': f[1], 'title': f[2]}})
+            'follow': None if f is None else {'what': f[0], 'why': f[1], 'title': f[2]},
+            'recorded': next((have[k] for k in eps(x['title']) if k in have), None)})
     chs = sorted({(x['bt'], x['sid']) for x, _, _ in rows if not listed or (x['bt'], x['sid']) in names})
     return {'results': out, 'total': len(R), 'limit': EPG_LIMIT, 'saved': epg.info(recorder_id),
             'schedules_error': sch_error, 'bands': epg.BANDS, 'genres': bdrec.GENRES,
@@ -252,6 +258,13 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, follow.status(self.rec['id'], epg.saved_names(self.rec['id'])))
             except bdrec.SoapError as e:
                 return self.send(502, {'error': str(e)})
+        if path == '/api/autorec':
+            try:
+                return self.send(200, autorec.status(self.rec['id'], epg.saved_names(self.rec['id'])) | {'choices': {
+                    'times': autorec.TIME_LABEL, 'scopes': autorec.SCOPES, 'max_new': autorec.MAX_NEW,
+                    'max_keywords': autorec.MAX_KEYWORDS}})
+            except bdrec.SoapError as e:
+                return self.send(502, {'error': str(e)})
         if path == '/api/epg':
             return self.send(200, epg_json(self.rec['id'], parse_qs(u.query)))
         if path == '/api/schedules':
@@ -295,13 +308,15 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlsplit(self.path)
-        if u.path not in ('/api/delete', '/api/schedules/delete', '/api/schedules/update', '/api/schedules/confirm', '/api/schedules/dismiss',
+        if u.path not in ('/api/delete', '/api/protect', '/api/schedules/delete', '/api/schedules/update', '/api/schedules/confirm', '/api/schedules/dismiss',
                           '/api/pref/create', '/api/pref/update',
                           '/api/moves/add', '/api/moves/remove', '/api/moves/finish',
                           '/api/watch/add', '/api/watch/remove', '/api/watch/reserve', '/api/watch/run',
                           '/api/watch/settings', '/api/epg/fetch', '/api/epg/reserve',
                           '/api/follow/add', '/api/follow/convert', '/api/follow/remove', '/api/follow/run',
-                          '/api/follow/exclude'):
+                          '/api/follow/exclude',
+                          '/api/autorec/preview', '/api/autorec/add', '/api/autorec/update', '/api/autorec/remove',
+                          '/api/autorec/run', '/api/autorec/channel'):
             return self.send(404, {'error': 'not found'})
         if (not self.authorized() or self.headers.get('X-Bdrec') != '1'
                 or 'json' not in (self.headers.get('Content-Type') or '')):
@@ -333,6 +348,32 @@ class H(BaseHTTPRequestHandler):
                     return self.send(409, {'error': str(e)})
                 if op in ('add', 'convert'):
                     r['entry'] = next(x for x in r['entries'] if x['id'] == e['id'])
+                return self.send(200, r)
+            if u.path.startswith('/api/autorec/'):
+                rid, op = self.rec['id'], u.path.rsplit('/', 1)[1]
+                try:
+                    if op == 'preview':
+                        return self.send(200, autorec.preview(rid, body, epg.saved_names(rid)))
+                    if op == 'add':
+                        c = autorec.add(rid, body)
+                        r = autorec.step(rid, ids={c['id']})
+                    elif op == 'update':
+                        c = autorec.update(rid, str(body['id']), body)
+                        r = autorec.step(rid, ids={c['id']})
+                    elif op == 'remove':
+                        r = autorec.remove(rid, str(body['id']))
+                    elif op == 'channel':
+                        return self.send(200, autorec.set_channel(rid, str(body['bt']), int(body['sid']), bool(body['exclude']),
+                                                                  epg.saved_names(rid)))
+                    else:
+                        r = autorec.step(rid)
+                except ValueError as e:
+                    print('autorec: 断った', bdrec.HOST, op, json.dumps(body, ensure_ascii=False), e, file=sys.stderr)
+                    return self.send(409, {'error': str(e)})
+                print('autorec-' + op + ':', bdrec.HOST, json.dumps(body, ensure_ascii=False),
+                      json.dumps({k: r[k] for k in ('made', 'removed') if k in r}), file=sys.stderr)
+                for x in r.get('entries', []):
+                    x.pop('reserved', None)
                 return self.send(200, r)
             if u.path == '/api/epg/reserve':
                 try:
@@ -445,8 +486,19 @@ class H(BaseHTTPRequestHandler):
                 names = bdrec.channel_names()
                 shown = [bdrec.schedule_json(x, names) for x in bdrec.fetch_schedules()]
                 r = bdrec.delete_schedules(items)
-                learn.record(self.rec['id'], shown, {x['id'] for x in r['results'] if x['gone']})
+                # 新作の予約のためにチューナーを空ける削除は、その番組が要らないという意味ではないので学習に入れない
+                if body.get('learn', True):
+                    learn.record(self.rec['id'], shown, {x['id'] for x in r['results'] if x['gone']})
                 print('delete-schedule:', bdrec.HOST, json.dumps(r, ensure_ascii=False), file=sys.stderr)
+                return self.send(200, r)
+            if u.path == '/api/protect':
+                ids = [str(i) for i in body['ids']]
+                current = {t['id'].lower(): t for t in bdrec.fetch_all()}
+                missing = [i for i in ids if i.lower() not in current]
+                if missing:
+                    return self.send(409, {'error': '一覧に無いIDがある（再読み込みしてください）', 'missing': missing})
+                r = bdrec.protect_titles([current[i.lower()] for i in dict.fromkeys(ids)], bool(body['protect']))
+                print('protect:', bdrec.HOST, json.dumps({'protect': bool(body['protect'])} | r, ensure_ascii=False), file=sys.stderr)
                 return self.send(200, r)
             ids = body['ids']
             current = {t['id'].lower(): t for t in bdrec.fetch_all()}
@@ -464,7 +516,7 @@ class H(BaseHTTPRequestHandler):
 
 
 class Server(HTTPServer):
-    """新作の待ちを「自動」にしたレコーダーと、このツールが追うシリーズは、30分ごとに進める。要求の処理と同じスレッドで動くので、
+    """新作の待ちを「自動」にしたレコーダーと、このツールが追うシリーズ・キーワード予約は、30分ごとに進める。要求の処理と同じスレッドで動くので、
     bdrec.use() の接続先の切り替えが要求と混ざらない（そのあいだ要求は待たされる）。"""
     WATCH_SEC = 1800
     next_watch = time.time() + 60
@@ -489,6 +541,14 @@ class Server(HTTPServer):
                 follow.step(rec['id'])
             except Exception as e:
                 print('follow: 失敗', rec['id'], e, file=sys.stderr)
+        for rec in bdrec.load_recorders():
+            if not autorec.load(rec['id'])['entries']:
+                continue
+            try:
+                bdrec.use(rec)
+                autorec.step(rec['id'])
+            except Exception as e:
+                print('autorec: 失敗', rec['id'], e, file=sys.stderr)
 
 
 def lan_ip():

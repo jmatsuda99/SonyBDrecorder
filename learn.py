@@ -126,7 +126,11 @@ class Model:
                 c[0 if y else 1] += 1
 
     def predict(self, s):
-        """(確率, 理由, 最初からチェックするか)。学習データが無ければ None。"""
+        """(確率, 理由, 最初からチェックするか)。学習データが無ければ None。
+        要らない番組（bdrec.unwanted。吹替版）の予約は、学習によらず最初からチェックする。"""
+        why = bdrec.unwanted(s.get('title', ''))
+        if why:
+            return {'p': 1.0, 'reason': why, 'precheck': True}
         if self.n_pos == 0:
             return None
         x = features(s)

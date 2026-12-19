@@ -3,8 +3,8 @@
 
   追う対象  局（放送波＋サービスID）と、照合用の題名（epg.series_key）。番組の題名の照合用がこれで始まれば同じシリーズ
   予約     番組表（8日分）に載った回を、1回ずつ番組 ID 付き（番組追従）の通常の予約にする
-  除くもの  「再」の印が付いた回
-           同じ回（epg.episode_key が同じ）の2回目以降。前に予約した回・録画済みの回・ほかの通常の予約がある回を含む
+  除くもの  同じ回（epg.episode_key が同じ、または題名そのものが同じ）の2回目以降。前に予約した回・録画済みの回・
+           ほかの通常の予約がある回を含む。「再」の印だけでは除かない（録画が無ければ再放送でも録る。利用者の決定、2026-12-19）
            本体の毎回録画（シリーズ・毎週など）が録る見込みの回（作っても 830 で断られる）
   このツールが予約した回を利用者が消しても、作り直さない（回は episodes に控えてある）。
 
@@ -16,6 +16,7 @@ import re
 import sys
 import time
 
+import autorec
 import bdrec
 import epg
 
@@ -222,6 +223,8 @@ def plan(e, events, schedules, titles, now=None):
         if k and s.get('reservationCreatorID') != '1100' and \
                 _match(e, s.get('title', ''), s.get('broadcastingType'), int(s.get('scheduledChannelID') or '0', 16)):
             seen.setdefault(k, f'{s.get("scheduledStartDateTime", "")[5:16].replace("T", " ")} に予約あり')
+    # 題名そのものが同じ録画（話数の無い番組でも拾う。毎回同じ題名は除く。autorec と同じ判定）
+    rec_t, have = autorec.recorded_index(events, titles) if titles else (None, {})
     out = []
     mine_ev = sorted((x for x in events if _match(e, x['title'], x['bt'], x['sid'])), key=lambda x: x['start'])
     # 副題から取った目印が3日以上に出るなら、毎回同じ副題（「おはよう日本」）とみなして目印にしない
@@ -249,12 +252,16 @@ def plan(e, events, schedules, titles, now=None):
             out.append((x, 'reserved', ''))
             if k:
                 seen.setdefault(k, '予約あり')
-        elif '再' in x['marks']:
-            out.append((x, 'rerun', '「再」の印'))
+        elif rec_t and next((have[t] for t in rec_t(x['title']) if t in have), None):
+            out.append((x, 'rerun', '同じ回（' + next(have[t] for t in rec_t(x['title']) if t in have) + '）'))
         elif k and k in seen:
             out.append((x, 'rerun', f'同じ回（{seen[k]}）'))
+        elif (why := bdrec.unwanted(x['title'])):
+            out.append((x, 'skip', why + 'なので予約しない'))
         elif cov(x) is not None:
             out.append((x, 'device', '本体の毎回録画が録る見込み'))
+            if k:  # 本体が録る回の再放送（朝ドラの昼の回など）を別に予約しない
+                seen.setdefault(k, f'{x["start"][5:16].replace("T", " ")} を本体の毎回録画が録る見込み')
         else:
             out.append((x, 'reserve', ''))
             if k:
