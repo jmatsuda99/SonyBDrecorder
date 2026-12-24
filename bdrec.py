@@ -313,26 +313,60 @@ def cmd_delete(a):
 # 820 は「ID が無い」とされるが、BDZ-ZT2000 ではレコーダーでメニュー（機器登録画面）を開いている間、
 # 実在するタイトルにも返った。メニューを閉じたら同じタイトルが消せた（2026-11-22）
 DELETE_ERRORS = {
-    '820': 'レコーダーのメニューを閉じてから再試行',
+    '820': 'レコーダーのメニューを閉じてから再試行。この録画をダビング中のときも断られる',
     '877': 'プロテクト中',
     '880': 'レコーダーが待機中（電源を入れる）',
 }
 
 
-def blocked_reason(t):
+CREATE_ERRORS = {
+    '830': 'チューナーが空いていない（同じ時間に通常の予約が 3 本）',
+    '831': '受信できない局',
+    '836': '本体の予約が満杯（予約が録画に入るたびに 1 枠空く）',
+}
+FULL = '836'
+
+
+def error_code(err):
+    m = re.search(r'errorCode=(\d+)', str(err))
+    return m and m.group(1)
+
+
+def create_error(err):
+    """予約の作成で断られた理由。分かっている番号は意味を添える。"""
+    why = CREATE_ERRORS.get(error_code(err))
+    return f'{why}（{err}）' if why else str(err)
+
+
+def dubbing(titles):
+    """USB HDD へダビング中の内蔵の録画。{内蔵の id: USB の id}。
+    ダビング先（USB）は、ダビングが終わるまで長さ（scheduledDuration）が 0 で、局・開始時刻は元と同じ
+    （2026-12-20、「エルヴィス（字幕版）」。終わった「竜とそばかすの姫」は長さが戻り、ムーブなので本体が元を消した）。
+    ダビング中の元を消そうとすると errorCode=820 で断られる。"""
+    slot = lambda t: (t.get('broadcastingType'), t.get('scheduledChannelID'), t.get('scheduledStartDateTime'))
+    dst = {slot(t): t['id'] for t in titles
+           if t.get('recordDestinationID') == 'USBHDD' and int(t.get('scheduledDuration') or 0) == 0}
+    return {t['id']: dst[slot(t)] for t in titles
+            if t.get('recordDestinationID', 'HDD') == 'HDD' and slot(t) in dst}
+
+
+def blocked_reason(t, busy=()):
     if t.get('titleProtectFlag') == '1':
         return 'プロテクト中'
     if t.get('recordingFlag') == '1':
         return '録画中'
+    if t['id'] in busy:
+        return 'USB へダビング中（終わってから。ムーブなら本体が元を消す）'
     return None
 
 
 def delete_titles(targets):
     """X_DeleteTitle を送り、一覧を取り直して消えたかを確かめる。
-    プロテクト中・録画中は送らない。応答のOKだけでは成功扱いにしない。"""
+    プロテクト中・録画中・ダビング中は送らない。応答のOKだけでは成功扱いにしない。"""
     results = []
+    busy = dubbing(fetch_all()) if any(t.get('recordDestinationID', 'HDD') == 'HDD' for t in targets) else {}
     for t in targets:
-        err = blocked_reason(t)
+        err = blocked_reason(t, busy)
         if not err:
             try:
                 call(XSRS, 'X_DeleteTitle', {'TitleID': t['id']})
@@ -714,6 +748,25 @@ def confirm_schedule(sid, key, condition='1', quality=None, dest=None):
     return _make_normal(s, condition, quality or s.get('desiredQualityMode'), dest or s.get('recordDestinationID'), current)
 
 
+def overlap_text(schedules, start, duration, names=None):
+    """[start, start+duration) に重なる通常の予約を1行で（予約できなかったときに見せる）。"""
+    _, L = overlapping(schedules, start, duration)
+    if not L:
+        return '重なっている通常の予約は一覧に無い'
+    if names is None:
+        try:
+            names = channel_names()
+        except SoapError:
+            names = {}
+    J = [schedule_json(y, names) for y in L]
+    return f'重なっている予約 {len(J)} 本: ' + '、'.join(f'{j["start"][5:]}〜{_end(j)} {j["channel"]} {j["title"]}' for j in J)
+
+
+def _end(j):
+    a = datetime.strptime(j['start'], '%Y-%m-%d %H:%M') + timedelta(seconds=j['duration'])
+    return a.strftime('%H:%M')
+
+
 def create_from_event(ev, condition, quality, dest):
     """番組表の1件（epg.events の要素）から、番組追従の通常の予約を作る。
     desiredMatchingID は ,,0x<service_id>,0x<event_id>（bdzbridge 実測。付けると番組追従）。"""
@@ -738,7 +791,12 @@ def _make_normal(s, condition, quality, dest, current):
     if str(quality) not in QUALITIES or dest not in DESTS:
         raise ValueError('画質か録画先が知らない値なので作らない')
     before = {x['id'] for x in current}
-    x = call(XSRS, 'X_CreateRecordSchedule', {'Elements': _schedule_elements(s, condition, quality, dest)})
+    try:
+        x = call(XSRS, 'X_CreateRecordSchedule', {'Elements': _schedule_elements(s, condition, quality, dest)})
+    except SoapError as err:
+        if error_code(err) == '830':  # チューナーが埋まっている。どの予約と重なったかを添える（利用者の要望、2026-12-24）
+            raise SoapError(f'{err}。{overlap_text(current, s["scheduledStartDateTime"], s["scheduledDuration"])}') from err
+        raise
     m = re.search(r'<RecordScheduleID>([^<]*)<', x)
     after = fetch_schedules()
     same = [y for y in after if schedule_key(y) == schedule_key(s)]

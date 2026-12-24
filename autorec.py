@@ -183,6 +183,63 @@ def recorded_index(events, titles):
     return eps, have
 
 
+def duplicates(titles):
+    """二重に録画された番組。{id: {'keep': 残すほうか, 'why': 説明, 'others': [同じ回のほかの id]}}。
+    同じ回は、題名そのもの（_ep の t:）かシリーズ＋話数（e:）が同じもの。どちらかでつながれば同じ組にする。
+    3日以上にわたって同じ題名で録られている組は、毎回同じ題名の番組（「孤独のグルメ全話イッキ見！」）とみなして組にしない。
+    残すのは1本:
+      同じ局・同じ開始時刻で内蔵と USB にある組  ダビングの元が残っているとみて USB を残す（移動の「完了」と同じ）
+      それ以外                                長いほう（途中で切れた録画を候補にする。CITY THE ANIMATION ＃13 の 98 秒）
+      長さも同じなら（大きさが最大の9割以上）   プロテクト中、USB 上、古いほうの順で残す
+    録画中の録画と、USB へダビング中の組（bdrec.dubbing）は候補にしない（ムーブなら終わると本体が元を消す）。
+    2026-12-20 の 650 本で 3 組。"""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for t in titles:
+        for k in _ep(t.get('title', '')):
+            parent[find('id:' + t['id'])] = find(k)
+    groups = {}
+    for t in titles:
+        groups.setdefault(find('id:' + t['id']), []).append(t)
+    out = {}
+    busy = bdrec.dubbing(titles)
+    for G in groups.values():
+        if len(G) < 2 or len({t.get('scheduledStartDateTime', '')[:10] for t in G}) >= 3 and len(G) >= 3:
+            continue
+        dest = lambda t: t.get('recordDestinationID', 'HDD')
+        slot = lambda t: (t.get('broadcastingType'), t.get('scheduledChannelID'), t.get('scheduledStartDateTime'))
+        copies = len({slot(t) for t in G}) == 1 and len({dest(t) for t in G}) > 1
+        if copies and any(t['id'] in busy for t in G):
+            for t in G:
+                out[t['id']] = {'keep': True, 'dubbing': True, 'others': [x['id'] for x in G if x is not t],
+                                'why': 'USB へダビング中。終わると、ムーブなら本体が元を消す（消えなければ、そのとき削除候補にする）'}
+            continue
+        if copies:
+            keep = next(t for t in G if dest(t) == 'USBHDD')
+            why = 'ダビングの元（同じ局・開始時刻の録画が USB にある）'
+        else:
+            # 大きさが最大の9割以上なら同じ長さとみなす（同じ回でも数十 MB は違う。ベルルスコーニは 3156 と 3136）
+            top = max(int(t.get('recordSize') or 0) for t in G)
+            full = [t for t in G if int(t.get('recordSize') or 0) >= 0.9 * top]
+            keep = min(full, key=lambda t: (t.get('titleProtectFlag') != '1', dest(t) != 'USBHDD',
+                                            t.get('scheduledStartDateTime', '')))
+            why = None
+        for t in G:
+            others = [x['id'] for x in G if x is not t]
+            if t is keep:
+                out[t['id']] = {'keep': True, 'why': f'同じ回の録画がほかに {len(others)} 本ある（これを残す）', 'others': others}
+            elif t.get('recordingFlag') != '1':
+                w = why or ('途中で切れているか短い' if int(t.get('recordSize') or 0) < 0.9 * int(keep.get('recordSize') or 0)
+                            else '同じ回の録画が残る')
+                out[t['id']] = {'keep': False, 'why': w, 'others': others}
+    return out
+
+
 def plan(c, events, schedules, titles, now=None):
     """書き込みをせずに、当たった番組をどうするかを決める。[(番組, 判定, 説明)]。
     判定: reserve（予約する）、reserved（予約がある）、gone（このツールが予約したが一覧に無い。作り直さない）、
@@ -230,7 +287,8 @@ def plan(c, events, schedules, titles, now=None):
             a, b = _span(x['start'], x['duration'])
             n = _busy(spans, a, b)
             if n >= USE:
-                out.append((x, 'busy', f'その時間は予約が {n} 本重なる（チューナー {TUNERS} つのうち1つは空けておく）'))
+                out.append((dict(x, overlap=bdrec.overlapping(schedules, x['start'], x['duration'])[1]), 'busy',
+                            f'その時間は予約が {n} 本重なる（チューナー {TUNERS} つのうち1つは空けておく）'))
                 continue
             out.append((x, 'reserve', ''))
             spans.append((a, b))
@@ -336,6 +394,7 @@ def step(recorder_id, ids=None):
     events = targets(w, [x for bt in bts for x in epg.events(bt)], names)
     made = 0
     off = set()  # この回の確認で 831 になった局
+    full = False  # 836（本体の予約が満杯）が出たら、この回の確認ではもう送らない
     for c in active:
         try:
             P = plan(c, events, schedules, titles)
@@ -346,10 +405,16 @@ def step(recorder_id, ids=None):
                 c['error'] = msg
                 continue
             c.pop('error', None)
+            prev = c.pop('failed', {})  # 回ごとの前回の失敗。同じ失敗は記録に1回だけ書く
+            failed = {}
             for x, what, _ in P:
                 if what != 'reserve' or (x['bt'], x['sid']) in off:
                     continue
                 key = f'{x["bt"]}:{x["sid"]}:{x["eid"]}'
+                if full:
+                    if key in prev:
+                        failed[key] = prev[key]
+                    continue
                 label = f'{x["start"][5:16].replace("T", " ")} {epg.channel(x, names)} {x["title"]}'
                 before = _conflicts(schedules)
                 try:
@@ -360,10 +425,11 @@ def step(recorder_id, ids=None):
                         _exclude(w, x['bt'], x['sid'], names, f'831 で断られた（受信できない局）: {label}')
                         _log(c, f'{epg.channel(x, names)} は受信できない局として断られた（831）ので、対象の局から外した: {label}')
                         continue
-                    msg = f'予約できなかった: {label}（{err}）'
-                    if c.get('error') != msg:  # 30分ごとに同じ失敗を書き連ねない
+                    msg = f'予約できなかった: {label}（{bdrec.create_error(err)}）'
+                    if prev.get(key) != msg:  # 30分ごとに同じ失敗を書き連ねない
                         _log(c, msg)
-                    c['error'] = msg
+                    failed[key] = msg
+                    full = full or bdrec.error_code(err) == bdrec.FULL
                     continue
                 c.setdefault('reserved', {})[key] = {'start': x['start'], 'title': x['title'], 'schedule_id': r['id']}
                 schedules = bdrec.fetch_schedules()
@@ -379,6 +445,9 @@ def step(recorder_id, ids=None):
                     continue
                 made += 1
                 _log(c, f'予約した: {label}' + ('。同じ番組のおまかせ予約を外した' if r.get('removed_auto') else ''))
+            if failed:
+                c['failed'] = failed
+                c['error'] = next(iter(failed.values())) + (f' ほか {len(failed) - 1} 回' if len(failed) > 1 else '')
         except (bdrec.SoapError, ValueError) as err:
             c['error'] = str(err)
             _log(c, f'失敗: {err}')
@@ -414,7 +483,8 @@ def _events(recorder_id):
 
 def _plan_json(P, names):
     return [{'start': x['start'][:16].replace('T', ' '), 'channel': epg.channel(x, names), 'title': x['title'],
-             'what': what, 'why': why} for x, what, why in P]
+             'what': what, 'why': why, 'overlap': [bdrec.schedule_json(s, names) for s in x.get('overlap', ())]}
+            for x, what, why in P]
 
 
 def preview(recorder_id, body, names):

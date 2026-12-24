@@ -36,6 +36,9 @@ UI のポートは `BDREC_UI_PORT`（既定 `8765`）。
 - 一覧: `X_ScheduledRecording:2` の `X_GetTitleList`（`/XSRS`）。SearchCriteria が空だと内蔵 HDD、
   `recordDestinationID="USBHDD"` で USB HDD
 - 削除: 同じサービスの `X_DeleteTitle(TitleID)`。送ったあとに一覧を取り直し、消えたことを確かめる
+- 二重録画: 題名か話数が同じ録画を同じ回の組にし、1本を残して、ほかに「削除候補・二重録画」の印を付ける（`autorec.duplicates`）。
+  同じ局・開始時刻で内蔵と USB にある組はダビングの元（内蔵）を候補に、それ以外は短いほう（途中で切れた録画）を候補にする。
+  長さが同じなら、プロテクト中・USB 上・古いほうの順で残す。絞り込みの「二重録画のみ」で並べられる。削除は手で選んで行う
 - プロテクト: 同じサービスの `X_UpdateTitle(Elements)` に `titleProtectFlag`（1/0）だけを入れて送り、一覧を取り直して
   フラグが変わったことを確かめる。画面では録画を選んで「プロテクト」、外すのはプロテクト中の行の「外す」。録画中は送らない
 - 空き容量: `X_PvrControl` の `X_GetMediaInfo(HDD / USBHDD)`

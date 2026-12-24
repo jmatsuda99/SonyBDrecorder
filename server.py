@@ -230,7 +230,10 @@ class H(BaseHTTPRequestHandler):
                     except bdrec.SoapError:
                         pass
                 sm = bdrec.series_map(titles)
-                return self.send(200, {'titles': [title_json(t, sm[t['id']]) for t in titles], 'media': media,
+                dup = autorec.duplicates(titles)  # 二重に録画された番組（残すほうと削除候補）
+                busy = bdrec.dubbing(titles)  # USB へダビング中の元（消すと 820）
+                return self.send(200, {'titles': [title_json(t, sm[t['id']]) | {'dup': dup.get(t['id']), 'dubbing': t['id'] in busy}
+                                                  for t in titles], 'media': media,
                                        'host': bdrec.HOST,
                                        'moves': [e['id'] for e in bdrec.load_moves(self.rec['id'])]})
             except bdrec.SoapError as e:

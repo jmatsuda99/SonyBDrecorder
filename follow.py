@@ -3,6 +3,7 @@
 
   追う対象  局（放送波＋サービスID）と、照合用の題名（epg.series_key）。番組の題名の照合用がこれで始まれば同じシリーズ
   予約     番組表（8日分）に載った回を、1回ずつ番組 ID 付き（番組追従）の通常の予約にする
+  作らない  その時間に通常の予約がチューナーの数（3）だけ重なっている回（本体は 830 で断る）
   除くもの  同じ回（epg.episode_key が同じ、または題名そのものが同じ）の2回目以降。前に予約した回・録画済みの回・
            ほかの通常の予約がある回を含む。「再」の印だけでは除かない（録画が無ければ再放送でも録る。利用者の決定、2026-12-19）
            本体の毎回録画（シリーズ・毎週など）が録る見込みの回（作っても 830 で断られる）
@@ -263,6 +264,13 @@ def plan(e, events, schedules, titles, now=None):
             if k:  # 本体が録る回の再放送（朝ドラの昼の回など）を別に予約しない
                 seen.setdefault(k, f'{x["start"][5:16].replace("T", " ")} を本体の毎回録画が録る見込み')
         else:
+            # その時間にチューナーの数だけ通常の予約が重なっていると、本体は 830 で断る（2026-12-20、「旅する地球レストラン！」
+            # 12-21 00:00 の回）。送らずに見せる。同じ回の控えには入れない（後日の再放送を、録画が無ければ予約する）
+            peak, L = bdrec.overlapping(schedules, x['start'], x['duration'])
+            if peak >= bdrec.TUNER_COUNT:
+                out.append((dict(x, overlap=L), 'busy', '予約が重なっていて入らない: ' + '、'.join(
+                    f'{s.get("scheduledStartDateTime", "")[11:16]} {bdrec.clean(s.get("title", ""))[:20]}' for s in L)))
+                continue
             out.append((x, 'reserve', ''))
             if k:
                 seen[k] = f'{x["start"][5:16].replace("T", " ")} の回'
@@ -288,18 +296,22 @@ def step(recorder_id, ids=None):
                     _log(e, msg)
                 e['error'] = msg
                 continue
+            prev = e.pop('error', None)  # 今回失敗が無ければ消える（前の 830 などを残し続けない）
             for x, what, why in P:
                 k = epg.episode_key(x['title']) or f'eid:{x["eid"]}'
                 label = f'{x["start"][5:16].replace("T", " ")} {x["title"]}'
                 if what == 'rerun' and x['eid'] not in e['skipped']:
                     e['skipped'] = (e['skipped'] + [x['eid']])[-200:]
                     _log(e, f'除いた: {label}（{why}）')
+                elif what == 'busy' and x['eid'] not in e.setdefault('busy', []):
+                    e['busy'] = (e['busy'] + [x['eid']])[-200:]  # 同じ回は1回だけ書く
+                    _log(e, f'予約しなかった: {label}（{why}）')
                 elif what == 'reserve':
                     try:
                         r = bdrec.create_from_event(x, '1', e['quality'], e['dest'])
                     except bdrec.SoapError as err:
-                        msg = f'予約できなかった: {label}（{err}）'
-                        if e.get('error') != msg:  # 30分ごとに同じ失敗を書き連ねない
+                        msg = f'予約できなかった: {label}（{bdrec.create_error(err)}）'
+                        if prev != msg:  # 30分ごとに同じ失敗を書き連ねない
                             _log(e, msg)
                         e['error'] = msg
                         continue
@@ -349,7 +361,8 @@ def status(recorder_id, names):
     for e in w['entries']:
         try:
             ev = epg.events(e['bt'])
-            e['plan'] = [{'start': x['start'][:16].replace('T', ' '), 'title': x['title'], 'what': what, 'why': why}
+            e['plan'] = [{'start': x['start'][:16].replace('T', ' '), 'title': x['title'], 'what': what, 'why': why,
+                          'overlap': [bdrec.schedule_json(s, names) for s in x.get('overlap', ())]}
                          for x, what, why in plan(e, ev, schedules, titles)]
         except bdrec.SoapError as err:
             e['plan'], e['plan_error'] = [], str(err)
