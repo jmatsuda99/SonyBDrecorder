@@ -183,6 +183,32 @@ def recorded_index(events, titles):
     return eps, have
 
 
+def recorded_schedules(schedules, titles, events):
+    """1回だけ録る予約のうち、同じ回の録画がもうあるもの。{予約の id: 説明}。予約一覧の削除候補にする（利用者の要望、2026-12-26）。
+    同じ回は recorded_index（題名そのもの・シリーズ＋話数）に加えて、頭に枠の名前が付いただけの題名も同じと見る
+    （録画「日曜アニメ劇場　機動戦士ガンダム　哀・戦士編」と予約「機動戦士ガンダム　哀・戦士編」）。短いほうが 6 文字以上のときだけ。
+    毎回録画（シリーズ・毎週）の予約は、消すと先の回まで消えるので出さない。録画中の予約は、その録画自身と比べない。"""
+    eps, _ = recorded_index(events, titles)
+    rec = [(t, (t.get('scheduledChannelID'), t.get('scheduledStartDateTime', '')[:16]), set(eps(t.get('title', ''))))
+           for t in titles]
+    out = {}
+    for s in schedules:
+        if s.get('scheduledConditionID') != '1':
+            continue
+        slot = (s.get('scheduledChannelID'), s.get('scheduledStartDateTime', '')[:16])
+        mine = set(eps(s.get('title', '')))
+        heads = [k[2:] for k in mine if k.startswith('t:') and len(k) >= 8]
+        for t, tslot, ks in rec:
+            if tslot == slot or not ks:
+                continue
+            same = mine & ks or any(a.endswith(b) or b.endswith(a)
+                                    for a in heads for b in (k[2:] for k in ks if k.startswith('t:') and len(k) >= 8))
+            if same:
+                out[s['id']] = f'録画済み（{t.get("scheduledStartDateTime", "")[:10]} の「{bdrec.clean(t.get("title", ""))}」）'
+                break
+    return out
+
+
 def duplicates(titles):
     """二重に録画された番組。{id: {'keep': 残すほうか, 'why': 説明, 'others': [同じ回のほかの id]}}。
     同じ回は、題名そのもの（_ep の t:）かシリーズ＋話数（e:）が同じもの。どちらかでつながれば同じ組にする。

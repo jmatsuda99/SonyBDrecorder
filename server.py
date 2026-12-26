@@ -281,10 +281,19 @@ class H(BaseHTTPRequestHandler):
                     planned, planned_error = [], str(e)
                 model = learn.Model(self.rec['id'])
                 dis = learn.dismissed(self.rec['id'])
+                try:  # 同じ回の録画がもうある予約（1回だけのもの）は、学習によらず削除候補にする。録画一覧は10分キャッシュ
+                    try:
+                        ev = [y for bt in epg.FILES for y in epg.events(bt)]
+                    except bdrec.SoapError:
+                        ev = [y for y, _, _ in epg.saved(self.rec['id'])]
+                    done = autorec.recorded_schedules(raw, autorec.recorded(self.rec['id']), ev)
+                except bdrec.SoapError:
+                    done = {}
                 for x in S:
                     # 利用者が候補から外した予約は、放送時刻まで候補に出さない
                     x['dismissed'] = learn.features(x)['key'] in dis
-                    x['predict'] = None if x['dismissed'] else model.predict(x)
+                    x['predict'] = None if x['dismissed'] else (
+                        {'p': 1.0, 'reason': done[x['id']], 'precheck': True} if x['id'] in done else model.predict(x))
                     x['series_key'] = epg.series_key(x['title'])  # 再放送を除くシリーズの「追う題名の頭」の初期値
                 try:
                     pref = bdrec.fetch_pref()

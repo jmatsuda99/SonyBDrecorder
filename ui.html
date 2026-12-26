@@ -632,7 +632,7 @@ function renderCand() {
   const box = $('#cand');
   let C = [], what = '', sel_ = null, filterSel = null;
   if (view === 'rec' && titles) { C = titles.filter(isCand); what = '二重録画'; sel_ = sel; filterSel = $('#filter'); }
-  else if (view === 'sch' && scheds) { C = scheds.schedules.filter(sCand); what = '学習・吹替版'; sel_ = ssel; filterSel = $('#sfilter'); }
+  else if (view === 'sch' && scheds) { C = scheds.schedules.filter(sCand); what = '録画済み・吹替版・学習'; sel_ = ssel; filterSel = $('#sfilter'); }
   if (!C.length) { box.hidden = true; box.innerHTML = ''; return; }
   const on = filterSel.value === 'cand', picked = C.filter(x => sel_.has(x.id)).length;
   box.hidden = false;
